@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Simulador de Perfil de LinkedIn 2026 + Gemini API</title>
+  <meta name="description" content="Sube tu CV en PDF, DOCX o imagen y genera una simulación completa de perfil de LinkedIn 2026 con Gemini 4 Hydrogen y Nano Banana 2.1.">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Saltar al contenido principal</a>
+  <div id="sr-announcer" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <span class="brand-mark" aria-hidden="true">in</span>
+        <div>
+          <p class="brand-title">Simulador LinkedIn 2026 · Gemini</p>
+          <p class="brand-sub">Lectura multimodal de CV + optimización para reclutadores</p>
+        </div>
+      </div>
+
+      <nav class="nav-actions" aria-label="Controles principales">
+        <span id="api-status-pill" class="status-pill" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="api-status-text">Verificando Gemini…</span>
+        </span>
+
+        <div id="workspace-controls" class="nav-actions" hidden>
+          <div class="segmented" role="group" aria-label="Comparar versión">
+            <button type="button" id="btn-mode-optimized" aria-pressed="true">Optimizado IA</button>
+            <button type="button" id="btn-mode-original" aria-pressed="false">CV Original</button>
+          </div>
+          <button type="button" id="btn-open-export" class="btn btn-primary btn-sm">Exportar .md</button>
+          <button type="button" id="btn-new-cv" class="btn btn-secondary btn-sm">Otro CV</button>
+        </div>
+
+        <button type="button" id="btn-theme-toggle" class="btn btn-secondary btn-icon" aria-label="Cambiar tema claro u oscuro">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content" class="container">
+    <!-- ==================== VIEW 1: UPLOAD ==================== -->
+    <section id="upload-view" class="upload-shell">
+      <div class="hero-copy">
+        <h1>Simula tu perfil de LinkedIn 2026 con solo subir tu CV</h1>
+        <p>Impulsado por <strong>Gemini 4 Hydrogen</strong>: lee PDFs reales (incluso escaneados o diseñados en Canva), DOCX o fotos de tu CV, reescribe tus logros orientados a impacto y genera tu banner con <strong>Nano Banana 2.1</strong>.</p>
+        <div class="pill-row">
+          <span class="badge tint-brand">Lectura multimodal nativa de PDF</span>
+          <span class="badge tint-success">Structured Output 2026</span>
+          <span class="badge tint-warning">Auditoría Recruiter 0–100</span>
+        </div>
+      </div>
+
+      <div id="api-key-warning" class="alert-box tint-warning" hidden role="status">
+        <strong>Falta <code>GEMINI_API_KEY</code> en el servidor:</strong> agrega tu clave en <code>.env</code> o variables de entorno y reinicia el servidor para habilitar el análisis en vivo con Gemini 4 Hydrogen y banners con Nano Banana 2.1.
+      </div>
+
+      <div class="card card-pad" style="display:flex;flex-direction:column;gap:1.1rem;">
+        <div id="cv-dropzone" class="dropzone">
+          <input id="cv-file-input" type="file" accept=".pdf,.docx,.txt,.md,.rtf,.png,.jpg,.jpeg,.webp" class="visually-hidden" aria-describedby="upload-hint">
+          <div class="dropzone-icon tint-brand" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
+          </div>
+          <p class="dropzone-title">Arrastra tu CV aquí o selecciónalo</p>
+          <p id="upload-hint" class="dropzone-hint">Admite <strong>PDF</strong> (incluso escaneados), <strong>DOCX</strong>, <strong>imagen (PNG/JPG)</strong>, <strong>TXT</strong> o <strong>Markdown</strong> (máx. 15 MB)</p>
+          <div style="margin-top:0.95rem;">
+            <label for="cv-file-input" class="btn btn-primary">Seleccionar archivo de CV</label>
+          </div>
+        </div>
+
+        <div class="options-grid">
+          <div class="field">
+            <label for="init-target-role">Rol objetivo (opcional)</label>
+            <input id="init-target-role" type="text" class="field-input" placeholder="Ej. Senior Frontend Engineer, Product Manager...">
+          </div>
+          <div class="field">
+            <label for="init-tone">Tono del perfil</label>
+            <select id="init-tone" class="field-input">
+              <option value="modern">Profesional cercano</option>
+              <option value="executive">Ejecutivo / Impacto</option>
+              <option value="technical">Especialista técnico</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="init-lang">Idioma del perfil</label>
+            <select id="init-lang" class="field-input">
+              <option value="es">Español</option>
+              <option value="en">English (Internacional)</option>
+            </select>
+          </div>
+        </div>
+
+        <details class="paste-box">
+          <summary>
+            <span>Opcional: Pegar una vacante real (Job Description) para alinear tu perfil con IA</span>
+            <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="paste-body">
+            <div class="field">
+              <label for="init-jd">Descripción de la vacante objetivo</label>
+              <textarea id="init-jd" rows="4" class="field-input" placeholder="Pega aquí una oferta de LinkedIn para que Gemini alinee tus keywords booleanas, titular y brechas reales..."></textarea>
+            </div>
+          </div>
+        </details>
+
+        <div id="loading-box" class="loading-box" hidden>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
+            <strong id="loading-title" style="font-size:0.86rem;">Analizando CV con Gemini 4 Hydrogen…</strong>
+            <span class="badge tint-brand">Interactions API</span>
+          </div>
+          <progress aria-label="Progreso del análisis con Gemini"></progress>
+          <p id="loading-detail" style="font-size:0.78rem;color:var(--muted);">Extrayendo experiencia, redactando variantes SEO del titular y calculando puntuación de reclutadores.</p>
+        </div>
+
+        <div id="upload-error" class="alert-box tint-error" role="alert" hidden></div>
+
+        <details id="paste-details" class="paste-box">
+          <summary>
+            <span>¿Prefieres pegar el texto de tu CV?</span>
+            <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <form id="paste-cv-form" class="paste-body">
+            <div class="field">
+              <label for="cv-raw-textarea">Contenido del CV</label>
+              <textarea id="cv-raw-textarea" rows="6" class="field-input" placeholder="Pega aquí tu CV completo en español o inglés..."></textarea>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn-primary">Analizar con Gemini</button>
+            </div>
+          </form>
+        </details>
+
+        <div style="display:flex;flex-direction:column;gap:0.55rem;">
+          <p style="font-size:0.75rem;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);">O prueba con un CV de ejemplo</p>
+          <div class="samples-grid">
+            <button type="button" class="sample-btn" data-sample="tech">
+              <p class="sample-name">Sofía Mendoza</p>
+              <p class="sample-role">Full-Stack &amp; AI Engineer · Madrid</p>
+            </button>
+            <button type="button" class="sample-btn" data-sample="product">
+              <p class="sample-name">Diego Ramírez</p>
+              <p class="sample-role">Senior Product Manager · CDMX</p>
+            </button>
+            <button type="button" class="sample-btn" data-sample="marketing">
+              <p class="sample-name">Camila Torres</p>
+              <p class="sample-role">Growth &amp; Marketing Lead · Bogotá</p>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: SIMULATOR WORKSPACE ==================== -->
+    <div id="simulator-view" hidden>
+      <div class="card workspace-bar">
+        <div style="min-width:0;">
+          <p id="source-title" style="font-size:0.86rem;font-weight:700;"></p>
+          <p id="source-sub" style="font-size:0.76rem;color:var(--muted);"></p>
+        </div>
+        <span id="model-badge" class="badge tint-brand">gemini-4-hydrogen</span>
+      </div>
+
+      <div class="profile-grid">
+        <!-- LEFT COLUMN: SIMULATED LINKEDIN PROFILE -->
+        <div class="main-col">
+          <!-- 1. Hero Profile Card -->
+          <article class="card">
+            <div class="banner-wrap">
+              <div id="banner-visual" style="width:100%;height:100%;"></div>
+              <div class="banner-controls">
+                <button type="button" id="btn-ai-banner" class="banner-btn">Generar banner IA (Nano Banana 2.1)</button>
+                <button type="button" id="btn-cycle-banner" class="banner-btn">Estilo SVG</button>
+              </div>
+            </div>
+
+            <div class="hero-body">
+              <div class="avatar-row">
+                <div class="avatar-holder">
+                  <div id="avatar-circle" class="avatar-circle">
+                    <span id="avatar-initials">US</span>
+                    <img id="avatar-img" src="" alt="Foto de perfil profesional" hidden>
+                  </div>
+                  <span id="otw-tag" class="otw-tag" hidden>#OPENTOWORK</span>
+                  <label for="avatar-file-input" class="avatar-upload-btn" aria-label="Subir foto de perfil">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                  </label>
+                  <input id="avatar-file-input" type="file" accept="image/*" class="visually-hidden">
+                </div>
+
+                <div style="display:flex;flex-wrap:wrap;gap:0.45rem;">
+                  <button type="button" id="btn-toggle-otw" aria-pressed="false" class="btn btn-secondary btn-sm">Marco #OpenToWork</button>
+                  <button type="button" id="btn-edit-header" class="btn btn-secondary btn-sm">Editar cabecera</button>
+                </div>
+              </div>
+
+              <div class="identity-grid">
+                <div style="min-width:0;">
+                  <div class="name-row">
+                    <h1 id="profile-name"></h1>
+                    <span class="badge tint-brand">Verificado</span>
+                  </div>
+
+                  <div class="headline-row">
+                    <p id="profile-headline" class="headline-text"></p>
+                    <span class="copy-wrap">
+                      <button type="button" class="btn btn-secondary btn-icon copy-btn" command="--copy" commandfor="profile-headline" aria-label="Copiar titular">
+                        <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                        <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                      </button>
+                      <span class="copy-tip" role="status"></span>
+                    </span>
+                  </div>
+
+                  <div id="variant-bar" class="variant-bar">
+                    <span style="font-size:0.74rem;color:var(--muted);">Variantes IA:</span>
+                    <button type="button" class="variant-btn" data-variant="seoImpact" aria-pressed="true">SEO + Impacto</button>
+                    <button type="button" class="variant-btn" data-variant="specialist" aria-pressed="false">Especialista</button>
+                    <button type="button" class="variant-btn" data-variant="executive" aria-pressed="false">Ejecutivo</button>
+                    <span id="headline-char-meter" class="char-meter">0/220</span>
+                  </div>
+
+                  <div class="meta-line">
+                    <span id="profile-location"></span>
+                    <span aria-hidden="true">·</span>
+                    <span id="profile-slug" class="link-text"></span>
+                    <span id="portfolio-wrap" hidden>
+                      <span aria-hidden="true">·</span>
+                      <a id="portfolio-link" href="#" target="_blank" rel="noopener noreferrer">Portafolio</a>
+                    </span>
+                  </div>
+                  <p class="meta-line" style="margin-top:0.35rem;">
+                    <span class="link-text">+500 contactos</span>
+                    <span aria-hidden="true">·</span>
+                    <span id="profile-years"></span>
+                  </p>
+                </div>
+
+                <div class="org-stack">
+                  <div id="hero-company-chip" class="org-chip" hidden>
+                    <span id="hero-company-badge" class="org-badge">CO</span>
+                    <span id="hero-company-name"></span>
+                  </div>
+                  <div id="hero-edu-chip" class="org-chip" hidden>
+                    <span id="hero-edu-badge" class="org-badge">UN</span>
+                    <span id="hero-edu-name"></span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="cta-strip">
+                <span class="pill-cta pill-cta-solid">Enviar mensaje</span>
+                <span class="pill-cta pill-cta-outline">Conectar</span>
+                <span id="hero-cta-third" class="pill-cta pill-cta-muted">Ver portafolio</span>
+              </div>
+
+              <div class="open-roles-box">
+                <div>
+                  <p style="font-weight:700;">Abierto a oportunidades laborales <span style="font-weight:400;color:var(--muted);">(Solo técnicos de selección)</span></p>
+                  <p id="open-roles-list" style="color:var(--muted);margin-top:0.15rem;"></p>
+                </div>
+                <span class="badge tint-success">Activo</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- 1B. INTELIGENCIA DE RECLUTADORES 2026 (IA) -->
+          <section class="card card-pad" aria-labelledby="h-intel">
+            <div class="sec-head">
+              <div>
+                <h2 id="h-intel">Inteligencia de Reclutadores 2026 (IA)</h2>
+                <p class="sec-sub">Búsqueda booleana real, estandarización de títulos, filtro anti-clichés IA y mensaje InMail</p>
+              </div>
+              <span class="badge tint-brand">Skills-First + Boolean SEO</span>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:0.55rem;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;">
+                <strong style="font-size:0.79rem;">Consulta Booleana que usan los recruiters para tu rol:</strong>
+                <span class="copy-wrap">
+                  <button type="button" class="btn btn-secondary btn-sm copy-btn" command="--copy" commandfor="bool-query" aria-label="Copiar búsqueda booleana">
+                    <svg class="icon-copy" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    <svg class="icon-check" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    Copiar query
+                  </button>
+                  <span class="copy-tip" role="status"></span>
+                </span>
+              </div>
+              <div id="bool-query" class="bool-box"></div>
+              <div id="bool-tokens" class="chips-wrap"></div>
+            </div>
+
+            <div class="intel-grid">
+              <div class="intel-panel">
+                <strong>Filtro Anti-Clichés de IA</strong>
+                <div id="cliche-list" style="display:flex;flex-direction:column;gap:0.45rem;"></div>
+              </div>
+              <div class="intel-panel">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:0.4rem;">
+                  <strong>Mensaje corto para Recruiters (≤300 chars)</strong>
+                  <span class="copy-wrap">
+                    <button type="button" class="btn btn-secondary btn-sm copy-btn" command="--copy" commandfor="outreach-note" aria-label="Copiar mensaje para recruiters">
+                      <svg class="icon-copy" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                      <svg class="icon-check" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                      Copiar
+                    </button>
+                    <span class="copy-tip" role="status"></span>
+                  </span>
+                </div>
+                <p id="outreach-note" style="color:var(--text);line-height:1.45;"></p>
+                <p id="title-std-note" style="color:var(--muted);border-top:1px solid var(--border);padding-top:0.45rem;margin-top:0.2rem;"></p>
+              </div>
+            </div>
+
+            <div id="job-match-box" style="margin-top:0.75rem;padding:0.7rem 0.85rem;border-radius:var(--radius-md);border:1px solid var(--border);background:var(--surface-soft);font-size:0.79rem;">
+              <strong>Ajuste de mercado / Vacante:</strong> <span id="job-match-text" style="color:var(--muted);"></span>
+            </div>
+          </section>
+
+          <!-- 2. Featured -->
+          <section class="card card-pad" aria-labelledby="h-featured">
+            <div class="sec-head">
+              <div>
+                <h2 id="h-featured">Destacado (Proof of Work)</h2>
+                <p class="sec-sub">Sugerencias de prueba visual inmediata seleccionadas por Gemini</p>
+              </div>
+              <span class="badge tint-brand">Alta conversión</span>
+            </div>
+            <div id="featured-grid" class="featured-grid"></div>
+          </section>
+
+          <!-- 3. About -->
+          <section class="card card-pad" aria-labelledby="h-about">
+            <div class="sec-head">
+              <div>
+                <h2 id="h-about">Acerca de</h2>
+                <p id="about-sub" class="sec-sub">Estructura moderna: Gancho (&lt;240 chars) + Logros + CTA</p>
+              </div>
+              <div style="display:flex;gap:0.4rem;">
+                <button type="button" id="btn-edit-about" class="btn btn-secondary btn-sm">Editar</button>
+                <span class="copy-wrap">
+                  <button type="button" class="btn btn-secondary btn-sm copy-btn" command="--copy" commandfor="about-full" aria-label="Copiar Acerca de">
+                    <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    Copiar
+                  </button>
+                  <span class="copy-tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+            <div id="about-preview" class="about-text"></div>
+            <div id="about-full" class="about-text" hidden></div>
+            <button type="button" id="btn-toggle-about" class="text-link-btn" aria-expanded="false">…ver más</button>
+
+            <div class="top5-box">
+              <strong>Principales aptitudes:</strong>
+              <div id="top5-skills" class="chips-wrap"></div>
+            </div>
+          </section>
+
+          <!-- 4. Experience -->
+          <section class="card card-pad" aria-labelledby="h-exp">
+            <div class="sec-head">
+              <div>
+                <h2 id="h-exp">Experiencia</h2>
+                <p class="sec-sub">Títulos estandarizados, logros XYZ con detección de métricas y skills vinculadas</p>
+              </div>
+            </div>
+            <ol id="exp-list" class="exp-list"></ol>
+          </section>
+
+          <!-- 5. Skills & Missing 2026 Keywords -->
+          <section class="card card-pad" aria-labelledby="h-skills">
+            <div class="sec-head">
+              <div>
+                <h2 id="h-skills">Aptitudes y SEO de Reclutadores</h2>
+                <p class="sec-sub">Skills respaldadas por tu CV + keywords clave de 2026</p>
+              </div>
+              <span class="copy-wrap">
+                <button type="button" class="btn btn-secondary btn-sm copy-btn" command="--copy" commandfor="skills-copy-src" aria-label="Copiar lista de aptitudes">
+                  <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  Copiar lista
+                </button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+            </div>
+            <div id="skills-copy-src" class="visually-hidden"></div>
+            <div id="skills-wrap" class="chips-wrap"></div>
+
+            <form id="add-skill-form" style="display:flex;gap:0.5rem;margin-top:0.85rem;">
+              <label for="new-skill-input" class="visually-hidden">Agregar aptitud</label>
+              <input id="new-skill-input" type="text" class="field-input" placeholder="Añadir otra aptitud real...">
+              <button type="submit" class="btn btn-secondary">Añadir</button>
+            </form>
+
+            <div id="missing-kw-box" class="missing-kw-box">
+              <strong style="font-size:0.78rem;">Keywords de alta demanda 2026 sugeridas por Gemini (clic en + si las dominas):</strong>
+              <div id="missing-kw-list" class="chips-wrap"></div>
+            </div>
+          </section>
+
+          <!-- 6. Education & Languages -->
+          <div class="two-col-mini">
+            <section class="card card-pad" aria-labelledby="h-edu">
+              <h2 id="h-edu" style="font-size:1rem;margin-bottom:0.75rem;">Educación y Certificaciones</h2>
+              <ul id="edu-list" class="simple-list"></ul>
+              <div id="certs-wrap" hidden style="margin-top:0.85rem;padding-top:0.75rem;border-top:1px solid var(--border);">
+                <h3 style="font-size:0.74rem;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);margin-bottom:0.45rem;">Certificaciones</h3>
+                <ul id="certs-list" class="simple-list"></ul>
+              </div>
+            </section>
+            <section class="card card-pad" aria-labelledby="h-lang">
+              <h2 id="h-lang" style="font-size:1rem;margin-bottom:0.75rem;">Idiomas</h2>
+              <ul id="lang-list" class="simple-list"></ul>
+            </section>
+          </div>
+        </div>
+
+        <!-- RIGHT SIDEBAR -->
+        <aside class="sidebar" aria-label="Auditoría y re-optimización con Gemini">
+          <!-- Score Card -->
+          <section class="card card-pad" aria-labelledby="h-score">
+            <div class="sec-head" style="margin-bottom:0.75rem;">
+              <h2 id="h-score" style="font-size:0.95rem;">Auditoría LinkedIn 2026</h2>
+              <span id="score-tier" class="badge tint-success">All-Star</span>
+            </div>
+            <div class="score-row">
+              <div class="gauge-wrap">
+                <svg viewBox="0 0 80 80" role="img" id="score-svg" aria-label="Puntuación de perfil">
+                  <circle cx="40" cy="40" r="34" fill="none" stroke="var(--border)" stroke-width="7"/>
+                  <circle id="score-ring" class="score-circle" cx="40" cy="40" r="34" fill="none" stroke="var(--success)" stroke-width="7" stroke-linecap="round" stroke-dasharray="213.6" stroke-dashoffset="213.6"/>
+                </svg>
+                <div class="gauge-center">
+                  <span id="score-num" class="gauge-num">0</span>
+                  <span class="gauge-sub">/100</span>
+                </div>
+              </div>
+              <p id="score-summary" style="font-size:0.79rem;color:var(--muted);"></p>
+            </div>
+            <ul id="score-breakdown" class="breakdown-list"></ul>
+          </section>
+
+          <!-- Calibrated Screening Card (gemini-decision-1) -->
+          <section id="screening-card" class="card card-pad" aria-labelledby="h-screen" hidden>
+            <div class="sec-head" style="margin-bottom:0.55rem;">
+              <div>
+                <h2 id="h-screen" style="font-size:0.95rem;">Screening Calibrado IA</h2>
+                <p class="sec-sub">Probabilidades reales con <code>gemini-decision-1</code></p>
+              </div>
+              <span id="screen-overall" class="badge tint-brand">0%</span>
+            </div>
+            <ul id="screening-signals" class="signal-list"></ul>
+          </section>
+
+          <!-- AI Re-optimize Card -->
+          <section class="card card-pad" aria-labelledby="h-reopt">
+            <h2 id="h-reopt" style="font-size:0.95rem;margin-bottom:0.65rem;">Re-optimizar copy con Gemini</h2>
+            <form id="reopt-form" style="display:flex;flex-direction:column;gap:0.65rem;">
+              <div class="field">
+                <label for="reopt-role">Rol objetivo</label>
+                <input id="reopt-role" type="text" class="field-input" placeholder="Ej. Tech Lead, Head of Growth...">
+              </div>
+              <div class="field">
+                <label for="reopt-jd">Vacante objetivo (opcional)</label>
+                <textarea id="reopt-jd" rows="2" class="field-input" placeholder="Pega requisitos clave de una oferta..."></textarea>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.5rem;">
+                <div class="field">
+                  <label for="reopt-tone">Tono</label>
+                  <select id="reopt-tone" class="field-input">
+                    <option value="modern">Cercano</option>
+                    <option value="executive">Ejecutivo</option>
+                    <option value="technical">Técnico</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="reopt-lang">Idioma</label>
+                  <select id="reopt-lang" class="field-input">
+                    <option value="es">Español</option>
+                    <option value="en">English</option>
+                  </select>
+                </div>
+              </div>
+              <button type="submit" id="btn-reopt" class="btn btn-outline-brand">Reescribir + Recalibrar IA</button>
+            </form>
+          </section>
+
+          <!-- Recruiter Search Preview -->
+          <section class="card card-pad" aria-labelledby="h-rec">
+            <div class="sec-head" style="margin-bottom:0.35rem;">
+              <h2 id="h-rec" style="font-size:0.95rem;">Vista LinkedIn Recruiter</h2>
+              <span style="font-size:0.74rem;color:var(--muted);">Escaneo 6s</span>
+            </div>
+            <p style="font-size:0.77rem;color:var(--muted);">Cómo apareces en resultados de búsqueda antes del clic:</p>
+            <div class="recruiter-preview">
+              <div class="rec-head">
+                <div id="rec-avatar" class="rec-avatar">US</div>
+                <div style="min-width:0;flex:1;">
+                  <p id="rec-name" class="link-text" style="font-size:0.84rem;"></p>
+                  <p id="rec-headline" style="font-size:0.78rem;line-height:1.35;"></p>
+                  <p id="rec-location" style="font-size:0.74rem;color:var(--muted);margin-top:0.15rem;"></p>
+                </div>
+              </div>
+              <div style="padding-top:0.5rem;border-top:1px solid var(--border);font-size:0.76rem;">
+                <p style="color:var(--muted);"><strong style="color:var(--text);">Actual:</strong> <span id="rec-current"></span></p>
+                <div id="rec-tags" class="chips-wrap" style="margin-top:0.4rem;"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Action Checklist -->
+          <section class="card card-pad" aria-labelledby="h-actions">
+            <h2 id="h-actions" style="font-size:0.95rem;margin-bottom:0.7rem;">Plan de acción prioritario</h2>
+            <ul id="action-list" class="checklist"></ul>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </main>
+
+  <!-- ==================== MODALS ==================== -->
+  <dialog id="dialog-header" closedby="any" aria-labelledby="dh-title">
+    <form method="dialog" class="modal-form">
+      <div class="modal-header">
+        <h1 id="dh-title">Editar cabecera</h1>
+        <button type="submit" value="cancel" class="btn btn-secondary btn-icon" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label for="edit-name">Nombre completo</label>
+          <input id="edit-name" type="text" class="field-input" autocomplete="name" required autofocus>
+        </div>
+        <div class="field">
+          <label for="edit-headline">Titular profesional (máx. 220 caracteres)</label>
+          <textarea id="edit-headline" rows="3" maxlength="220" class="field-input" required></textarea>
+        </div>
+        <div class="field">
+          <label for="edit-location">Ubicación</label>
+          <input id="edit-location" type="text" class="field-input">
+        </div>
+        <div class="field">
+          <label for="edit-slug">URL personalizada</label>
+          <input id="edit-slug" type="text" class="field-input" autocapitalize="none" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="edit-portfolio">Enlace destacado (Portafolio / GitHub)</label>
+          <input id="edit-portfolio" type="url" class="field-input" autocapitalize="none" spellcheck="false" placeholder="https://...">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="submit" value="cancel" class="btn btn-secondary">Cancelar</button>
+        <button type="submit" value="save" class="btn btn-primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dialog-about" closedby="any" aria-labelledby="da-title">
+    <form method="dialog" class="modal-form">
+      <div class="modal-header">
+        <h1 id="da-title">Editar "Acerca de"</h1>
+        <button type="submit" value="cancel" class="btn btn-secondary btn-icon" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label for="edit-about">Texto de Acerca de</label>
+          <textarea id="edit-about" rows="11" maxlength="2600" class="field-input" required autofocus></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="submit" value="cancel" class="btn btn-secondary">Cancelar</button>
+        <button type="submit" value="save" class="btn btn-primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dialog-export" closedby="any" aria-labelledby="de-title">
+    <form method="dialog" class="modal-form">
+      <div class="modal-header">
+        <h1 id="de-title">Exportar perfil listo para LinkedIn</h1>
+        <button type="submit" value="close" class="btn btn-secondary btn-icon" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body">
+        <pre id="export-pre" class="export-pre" role="region" aria-label="Guía completa en Markdown" tabindex="0"></pre>
+      </div>
+      <div class="modal-footer">
+        <span class="copy-wrap">
+          <button type="button" class="btn btn-secondary copy-btn" command="--copy" commandfor="export-pre" aria-label="Copiar guía completa">
+            <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+            Copiar todo
+          </button>
+          <span class="copy-tip" role="status"></span>
+        </span>
+        <button type="button" id="btn-download-md" class="btn btn-primary">Descargar .md</button>
+        <button type="submit" value="close" class="btn btn-secondary">Cerrar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
