@@ -62,14 +62,16 @@
 
       <div class="card card-pad" style="display:flex;flex-direction:column;gap:1.1rem;">
         <div id="cv-dropzone" class="dropzone">
-          <input id="cv-file-input" type="file" accept=".pdf,.docx,.txt,.md,.rtf,.png,.jpg,.jpeg,.webp" class="visually-hidden" aria-describedby="upload-hint">
           <div class="dropzone-icon tint-brand" aria-hidden="true">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
           </div>
           <p class="dropzone-title">Arrastra tu CV aquí o selecciónalo</p>
-          <p id="upload-hint" class="dropzone-hint">Admite <strong>PDF</strong> (incluso escaneados), <strong>DOCX</strong>, <strong>imagen (PNG/JPG)</strong>, <strong>TXT</strong> o <strong>Markdown</strong> (máx. 15 MB)</p>
+          <p id="upload-hint" class="dropzone-hint">Admite <strong>PDF</strong>, <strong>Word (DOCX)</strong>, <strong>imagen (PNG/JPG)</strong>, <strong>TXT</strong> o <strong>Markdown</strong> (máx. 15 MB)</p>
           <div style="margin-top:0.95rem;">
-            <label for="cv-file-input" class="btn btn-primary">Seleccionar archivo de CV</label>
+            <label for="cv-file-input" class="btn btn-primary" style="position:relative;overflow:hidden;cursor:pointer;">
+              <span>Seleccionar archivo de CV</span>
+              <input id="cv-file-input" type="file" aria-describedby="upload-hint" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;">
+            </label>
           </div>
         </div>
 

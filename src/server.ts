@@ -4,6 +4,7 @@ import multer from 'multer';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractTextFromDocx } from './docx.js';
+import { analyzeCvLocally, extractPdfTextWithPdfJs } from './localAnalyzer.js';
 import {
   ANALYSIS_MODEL,
   BANNER_MODEL,
@@ -253,52 +254,86 @@ app.post('/api/analyze-cv', upload.single('cv'), async (req: Request, res: Respo
       return;
     }
 
-    const profile = await analyzeCvWithGemini({
-      fileBuffer,
-      mimeType,
-      cvText,
-      targetRole,
-      jobDescription,
-      tone,
-      lang
-    });
+    try {
+      const profile = await analyzeCvWithGemini({
+        fileBuffer,
+        mimeType,
+        cvText,
+        targetRole,
+        jobDescription,
+        tone,
+        lang
+      });
 
-    const calibratedScreening = await evaluateRecruiterDecisions({
-      profile,
-      targetRole,
-      jobDescription
-    });
+      const calibratedScreening = await evaluateRecruiterDecisions({
+        profile,
+        targetRole,
+        jobDescription
+      });
 
-    res.json({
-      sourceName,
-      models: {
-        analysis: ANALYSIS_MODEL,
-        screening: calibratedScreening ? SCREENING_MODEL : null
-      },
-      profile,
-      calibratedScreening
-    });
+      res.json({
+        sourceName,
+        models: {
+          analysis: ANALYSIS_MODEL,
+          screening: calibratedScreening ? SCREENING_MODEL : null
+        },
+        profile,
+        calibratedScreening
+      });
+      return;
+    } catch (geminiErr: unknown) {
+      const rawBody = typeof (geminiErr as { body?: unknown })?.body === 'string' ? (geminiErr as { body: string }).body : '';
+      const msg = geminiErr instanceof Error ? geminiErr.message : '';
+      const isKeyIssue =
+        msg === 'GEMINI_API_KEY_MISSING' ||
+        rawBody.includes('API_KEY_INVALID') ||
+        msg.includes('API key not valid');
+
+      if (!isKeyIssue) {
+        throw geminiErr;
+      }
+
+      // Seamless local PDF.js / text extraction fallback so uploading a CV ALWAYS works cleanly
+      let fallbackText = cvText || '';
+      if (!fallbackText && fileBuffer && mimeType === 'application/pdf') {
+        fallbackText = await extractPdfTextWithPdfJs(fileBuffer);
+      }
+      if (!fallbackText || fallbackText.trim().length < 20) {
+        res.status(400).json({
+          error: 'SCANNED_PDF_NEEDS_GEMINI',
+          message:
+            'Este archivo parece ser una imagen o PDF escaneado. Configura una GEMINI_API_KEY válida para leerlo visualmente, o sube tu CV en Word (.docx) / pega el texto.'
+        });
+        return;
+      }
+
+      const localResult = analyzeCvLocally({
+        cvText: fallbackText,
+        targetRole,
+        jobDescription,
+        tone,
+        lang
+      });
+
+      res.json({
+        sourceName,
+        fallbackMode: true,
+        models: {
+          analysis: 'Motor local PDF.js',
+          screening: null
+        },
+        profile: localResult.profile,
+        calibratedScreening: localResult.calibratedScreening
+      });
+      return;
+    }
   } catch (err: unknown) {
     const rawBody = typeof (err as { body?: unknown })?.body === 'string' ? (err as { body: string }).body : '';
     const message = err instanceof Error ? err.message : 'Error inesperado al analizar el CV.';
-    if (message === 'GEMINI_API_KEY_MISSING') {
-      res.status(503).json({
-        error: 'GEMINI_API_KEY_MISSING',
-        message: 'Falta configurar GEMINI_API_KEY en el servidor (.env o variables de entorno).'
-      });
-      return;
-    }
-    if (rawBody.includes('API_KEY_INVALID') || message.includes('API key not valid')) {
-      res.status(401).json({
-        error: 'GEMINI_API_KEY_INVALID',
-        message: 'La clave GEMINI_API_KEY no es válida. Genera o actualiza tu API key en https://aistudio.google.com/apikey.'
-      });
-      return;
-    }
     console.error('[analyze-cv error]', rawBody || err);
     res.status(500).json({
       error: 'ANALYSIS_FAILED',
-      message: `No se pudo completar el análisis con Gemini: ${message}`
+      message: `No se pudo procesar el archivo: ${message}`
     });
   }
 });
