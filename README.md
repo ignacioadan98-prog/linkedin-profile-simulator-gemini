@@ -15,6 +15,8 @@ Aplicación full-stack (Node.js + TypeScript + Express + `@google/genai` v3.7+) 
   - Screening calibrado con probabilidades reales (`P(pasa filtro 6s)`, `Autenticidad Anti-cliché IA`, `Títulos buscables`, `Impacto cuantificado`, `Alineación Skills-First 2026`).
 - **`gemini-nano-banana-2.1`:**
   - Generación de banners profesionales `16:9` personalizados para la portada de LinkedIn.
+- **Respaldo local con `unpdf` (PDF.js) y decodificación segura:**
+  - Si `GEMINI_API_KEY` no está configurada o no es válida, el backend extrae texto limpio de PDFs con `unpdf` (PDF.js), Word (`.docx`) y texto (`UTF-8`, `UTF-16`, `Windows-1252`, `RTF`), evitando caracteres ilegibles y detectando archivos Word antiguos (`.doc`).
 
 ## Cómo ejecutar
 
