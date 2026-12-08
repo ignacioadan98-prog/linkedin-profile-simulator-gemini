@@ -4,14 +4,16 @@ import multer from 'multer';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractTextFromDocx } from './docx.js';
-import { analyzeCvLocally, extractPdfTextWithPdfJs } from './localAnalyzer.js';
 import {
   ANALYSIS_MODEL,
   BANNER_MODEL,
   SCREENING_MODEL,
   analyzeCvWithGemini,
+  createProfileFromScratchWithGemini,
+  enhanceExperienceWithGemini,
   evaluateRecruiterDecisions,
   generateBannerWithGemini,
+  generateLaunchPostAndInmailWithGemini,
   rewriteProfileCopyWithGemini
 } from './gemini.js';
 import type { CareerTone, LinkedInProfileSimulation, OutputLang } from './schema.js';
@@ -21,7 +23,7 @@ const __dirname = path.dirname(__filename);
 const publicDir = path.resolve(__dirname, '../public');
 
 const app = express();
-const PORT = Number(process.env.PORT || 3000);
+const PORT = 3000;
 
 app.use(express.json({ limit: '4mb' }));
 app.use(express.static(publicDir));
@@ -151,10 +153,42 @@ function parseLang(val: unknown): OutputLang {
   return val === 'en' ? 'en' : 'es';
 }
 
+function handleGeminiError(res: Response, err: unknown, errorCode: string, contextLabel: string) {
+  const rawBody = typeof (err as { body?: unknown })?.body === 'string' ? (err as { body: string }).body : '';
+  const status = (err as { status?: number })?.status;
+  const message = err instanceof Error ? err.message : `Error inesperado en ${contextLabel}.`;
+
+  if (message === 'GEMINI_API_KEY_MISSING') {
+    res.status(503).json({
+      error: 'GEMINI_API_KEY_MISSING',
+      message: 'El servicio de IA no tiene una clave configurada. Verifica GEMINI_API_KEY en Settings > Secrets.'
+    });
+    return;
+  }
+  if (status === 401 || status === 403 || rawBody.includes('API_KEY_INVALID') || rawBody.includes('PERMISSION_DENIED')) {
+    res.status(401).json({
+      error: 'GEMINI_API_KEY_INVALID',
+      message: 'La clave de Gemini API no tiene permisos o no es válida. Verifica la clave en Settings > Secrets.'
+    });
+    return;
+  }
+  if (status === 429 || rawBody.includes('RESOURCE_EXHAUSTED')) {
+    res.status(429).json({
+      error: 'GEMINI_QUOTA_EXCEEDED',
+      message: 'Se alcanzó el límite de cuota o el modelo requiere una clave con facturación activa en Settings > Secrets.'
+    });
+    return;
+  }
+  console.error(`[${errorCode}]`, rawBody || err);
+  res.status(500).json({
+    error: errorCode,
+    message: `No se pudo completar ${contextLabel}: ${message}`
+  });
+}
+
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({
     ok: true,
-    geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
     models: {
       analysis: ANALYSIS_MODEL,
       screening: SCREENING_MODEL,
@@ -190,16 +224,7 @@ app.post('/api/analyze-cv', upload.single('cv'), async (req: Request, res: Respo
       const ext = path.extname(req.file.originalname).toLowerCase();
       const rawMime = req.file.mimetype;
 
-      const sig = req.file.buffer.subarray(0, 4);
-      const isLegacyDoc = ext === '.doc' || (sig.length === 4 && sig[0] === 0xd0 && sig[1] === 0xcf && sig[2] === 0x11 && sig[3] === 0xe0);
-
-      if (isLegacyDoc) {
-        res.status(400).json({
-          error: 'LEGACY_DOC',
-          message: 'Este archivo es Word antiguo (.doc). Guárdalo como PDF o Word moderno (.docx) para leerlo sin letras alteradas.'
-        });
-        return;
-      } else if (ext === '.pdf' || rawMime === 'application/pdf') {
+      if (ext === '.pdf' || rawMime === 'application/pdf') {
         fileBuffer = req.file.buffer;
         mimeType = 'application/pdf';
       } else if (['.png', '.jpg', '.jpeg', '.webp'].includes(ext) || rawMime.startsWith('image/')) {
@@ -210,29 +235,7 @@ app.post('/api/analyze-cv', upload.single('cv'), async (req: Request, res: Respo
       } else if (ext === '.docx' || rawMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
         cvText = extractTextFromDocx(req.file.buffer);
       } else if (['.txt', '.md', '.rtf', '.json'].includes(ext) || rawMime.startsWith('text/')) {
-        let decoded: string;
-        if (sig.length >= 2 && sig[0] === 0xff && sig[1] === 0xfe) {
-          decoded = new TextDecoder('utf-16le').decode(req.file.buffer);
-        } else if (sig.length >= 2 && sig[0] === 0xfe && sig[1] === 0xff) {
-          decoded = new TextDecoder('utf-16be').decode(req.file.buffer);
-        } else {
-          try {
-            decoded = new TextDecoder('utf-8', { fatal: true }).decode(req.file.buffer);
-          } catch {
-            decoded = new TextDecoder('windows-1252').decode(req.file.buffer);
-          }
-        }
-        cvText =
-          ext === '.rtf'
-            ? decoded
-                .replace(/\\'([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
-                .replace(/\\u(-?\d+)\??/g, (_, n) => String.fromCharCode(Number(n) < 0 ? Number(n) + 65536 : Number(n)))
-                .replace(/\\par[d]?|\\line/g, '\n')
-                .replace(/\{\\(?:fonttbl|colortbl|stylesheet|info|pict|object)[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g, '')
-                .replace(/\\[a-z]+-?\d* ?/gi, '')
-                .replace(/[{}]/g, '')
-                .trim()
-            : decoded;
+        cvText = req.file.buffer.toString('utf8');
       } else {
         res.status(400).json({
           error: 'UNSUPPORTED_FORMAT',
@@ -254,87 +257,96 @@ app.post('/api/analyze-cv', upload.single('cv'), async (req: Request, res: Respo
       return;
     }
 
-    try {
-      const profile = await analyzeCvWithGemini({
-        fileBuffer,
-        mimeType,
-        cvText,
-        targetRole,
-        jobDescription,
-        tone,
-        lang
-      });
+    const profile = await analyzeCvWithGemini({
+      fileBuffer,
+      mimeType,
+      cvText,
+      targetRole,
+      jobDescription,
+      tone,
+      lang
+    });
 
-      const calibratedScreening = await evaluateRecruiterDecisions({
-        profile,
-        targetRole,
-        jobDescription
-      });
+    const calibratedScreening = await evaluateRecruiterDecisions({
+      profile,
+      targetRole,
+      jobDescription
+    });
 
-      res.json({
-        sourceName,
-        models: {
-          analysis: ANALYSIS_MODEL,
-          screening: calibratedScreening ? SCREENING_MODEL : null
-        },
-        profile,
-        calibratedScreening
-      });
-      return;
-    } catch (geminiErr: unknown) {
-      const rawBody = typeof (geminiErr as { body?: unknown })?.body === 'string' ? (geminiErr as { body: string }).body : '';
-      const msg = geminiErr instanceof Error ? geminiErr.message : '';
-      const isKeyIssue =
-        msg === 'GEMINI_API_KEY_MISSING' ||
-        rawBody.includes('API_KEY_INVALID') ||
-        msg.includes('API key not valid');
+    res.json({
+      sourceName,
+      models: {
+        analysis: ANALYSIS_MODEL,
+        screening: calibratedScreening ? SCREENING_MODEL : null
+      },
+      profile,
+      calibratedScreening
+    });
+  } catch (err: unknown) {
+    handleGeminiError(res, err, 'ANALYSIS_FAILED', 'el análisis del CV');
+  }
+});
 
-      if (!isKeyIssue) {
-        throw geminiErr;
-      }
+app.post('/api/create-profile', async (req: Request, res: Response) => {
+  try {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 100) : '';
+    const currentRole = typeof req.body?.currentRole === 'string' ? req.body.currentRole.trim().slice(0, 120) : '';
+    const background = typeof req.body?.background === 'string' ? req.body.background.trim().slice(0, 5000) : '';
+    const skills = typeof req.body?.skills === 'string' ? req.body.skills.trim().slice(0, 600) : '';
 
-      // Seamless local PDF.js / text extraction fallback so uploading a CV ALWAYS works cleanly
-      let fallbackText = cvText || '';
-      if (!fallbackText && fileBuffer && mimeType === 'application/pdf') {
-        fallbackText = await extractPdfTextWithPdfJs(fileBuffer);
-      }
-      if (!fallbackText || fallbackText.trim().length < 20) {
-        res.status(400).json({
-          error: 'SCANNED_PDF_NEEDS_GEMINI',
-          message:
-            'Este archivo parece ser una imagen o PDF escaneado. Configura una GEMINI_API_KEY válida para leerlo visualmente, o sube tu CV en Word (.docx) / pega el texto.'
-        });
-        return;
-      }
-
-      const localResult = analyzeCvLocally({
-        cvText: fallbackText,
-        targetRole,
-        jobDescription,
-        tone,
-        lang
-      });
-
-      res.json({
-        sourceName,
-        fallbackMode: true,
-        models: {
-          analysis: 'Motor local PDF.js',
-          screening: null
-        },
-        profile: localResult.profile,
-        calibratedScreening: localResult.calibratedScreening
+    if (!name || !currentRole || background.length < 20) {
+      res.status(400).json({
+        error: 'INCOMPLETE_BRIEF',
+        message: 'Completa tu nombre, rol principal y al menos unas líneas de tu trayectoria o proyectos.'
       });
       return;
     }
-  } catch (err: unknown) {
-    const rawBody = typeof (err as { body?: unknown })?.body === 'string' ? (err as { body: string }).body : '';
-    const message = err instanceof Error ? err.message : 'Error inesperado al analizar el CV.';
-    console.error('[analyze-cv error]', rawBody || err);
-    res.status(500).json({
-      error: 'ANALYSIS_FAILED',
-      message: `No se pudo procesar el archivo: ${message}`
+
+    const tone = parseTone(req.body?.tone);
+    const lang = parseLang(req.body?.lang);
+    const targetRole = typeof req.body?.targetRole === 'string' ? req.body.targetRole.trim().slice(0, 120) : '';
+    const jobDescription = typeof req.body?.jobDescription === 'string' ? req.body.jobDescription.trim().slice(0, 4000) : '';
+    const seniority = typeof req.body?.seniority === 'string' ? req.body.seniority.trim().slice(0, 60) : 'Mid / Senior';
+    const location = typeof req.body?.location === 'string' ? req.body.location.trim().slice(0, 100) : '';
+    const yearsExperience = Math.max(0, Math.min(45, Number(req.body?.yearsExperience) || 2));
+    const education = typeof req.body?.education === 'string' ? req.body.education.trim().slice(0, 400) : '';
+    const languages = typeof req.body?.languages === 'string' ? req.body.languages.trim().slice(0, 200) : '';
+    const portfolioUrl = typeof req.body?.portfolioUrl === 'string' ? req.body.portfolioUrl.trim().slice(0, 200) : '';
+
+    const profile = await createProfileFromScratchWithGemini({
+      name,
+      currentRole,
+      seniority,
+      location,
+      yearsExperience,
+      skills,
+      background,
+      education,
+      languages,
+      portfolioUrl,
+      targetRole,
+      jobDescription,
+      tone,
+      lang
     });
+
+    const calibratedScreening = await evaluateRecruiterDecisions({
+      profile,
+      targetRole: targetRole || currentRole,
+      jobDescription
+    });
+
+    res.json({
+      sourceName: 'Perfil creado desde cero con IA',
+      models: {
+        analysis: ANALYSIS_MODEL,
+        screening: calibratedScreening ? SCREENING_MODEL : null
+      },
+      profile,
+      calibratedScreening
+    });
+  } catch (err: unknown) {
+    handleGeminiError(res, err, 'CREATE_PROFILE_FAILED', 'la creación del perfil con IA');
   }
 });
 
@@ -352,8 +364,7 @@ app.post('/api/recruiter-audit', async (req: Request, res: Response) => {
     });
     res.json({ calibratedScreening });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Error en screening calibrado.';
-    res.status(500).json({ error: 'SCREENING_FAILED', message });
+    handleGeminiError(res, err, 'SCREENING_FAILED', 'el screening calibrado');
   }
 });
 
@@ -369,22 +380,64 @@ app.post('/api/rewrite-section', async (req: Request, res: Response) => {
       profile,
       targetRole: typeof req.body?.targetRole === 'string' ? req.body.targetRole.slice(0, 120) : '',
       jobDescription: typeof req.body?.jobDescription === 'string' ? req.body.jobDescription.slice(0, 4000) : '',
+      customInstruction: typeof req.body?.customInstruction === 'string' ? req.body.customInstruction.slice(0, 400) : '',
       tone: parseTone(req.body?.tone),
       lang: parseLang(req.body?.lang)
     });
 
     res.json({ model: ANALYSIS_MODEL, ...result });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Error al reescribir con Gemini.';
-    if (message === 'GEMINI_API_KEY_MISSING') {
-      res.status(503).json({
-        error: 'GEMINI_API_KEY_MISSING',
-        message: 'Configura GEMINI_API_KEY para reescribir secciones con Gemini.'
+    handleGeminiError(res, err, 'REWRITE_FAILED', 'la reescritura con IA');
+  }
+});
+
+app.post('/api/enhance-experience', async (req: Request, res: Response) => {
+  try {
+    const role = typeof req.body?.role === 'string' ? req.body.role.trim().slice(0, 120) : '';
+    const company = typeof req.body?.company === 'string' ? req.body.company.trim().slice(0, 120) : '';
+    const rawNotes = typeof req.body?.rawNotes === 'string' ? req.body.rawNotes.trim().slice(0, 3000) : '';
+
+    if (!role || !company || rawNotes.length < 15) {
+      res.status(400).json({
+        error: 'INVALID_EXPERIENCE',
+        message: 'Indica puesto, empresa y al menos una breve descripción de tus tareas o logros.'
       });
       return;
     }
-    console.error('[rewrite-section error]', err);
-    res.status(500).json({ error: 'REWRITE_FAILED', message });
+
+    const experience = await enhanceExperienceWithGemini({
+      role,
+      company,
+      dates: typeof req.body?.dates === 'string' ? req.body.dates.trim().slice(0, 80) : 'Actualidad',
+      location: typeof req.body?.location === 'string' ? req.body.location.trim().slice(0, 100) : '',
+      rawNotes,
+      targetRole: typeof req.body?.targetRole === 'string' ? req.body.targetRole.trim().slice(0, 120) : '',
+      tone: parseTone(req.body?.tone),
+      lang: parseLang(req.body?.lang)
+    });
+
+    res.json({ model: ANALYSIS_MODEL, experience });
+  } catch (err: unknown) {
+    handleGeminiError(res, err, 'ENHANCE_EXP_FAILED', 'la mejora de experiencia con IA');
+  }
+});
+
+app.post('/api/generate-post', async (req: Request, res: Response) => {
+  try {
+    const profile = req.body?.profile as LinkedInProfileSimulation | undefined;
+    if (!profile || !profile.name) {
+      res.status(400).json({ error: 'INVALID_PROFILE', message: 'Perfil inválido.' });
+      return;
+    }
+    const result = await generateLaunchPostAndInmailWithGemini({
+      profile,
+      goal: typeof req.body?.goal === 'string' ? req.body.goal.slice(0, 300) : '',
+      tone: parseTone(req.body?.tone),
+      lang: parseLang(req.body?.lang)
+    });
+    res.json({ model: ANALYSIS_MODEL, ...result });
+  } catch (err: unknown) {
+    handleGeminiError(res, err, 'POST_FAILED', 'la generación de publicación e InMail');
   }
 });
 
@@ -398,20 +451,10 @@ app.post('/api/generate-banner', async (req: Request, res: Response) => {
     const banner = await generateBannerWithGemini({ role, track, skills, styleHint });
     res.json({ model: BANNER_MODEL, ...banner });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Error al generar banner.';
-    if (message === 'GEMINI_API_KEY_MISSING') {
-      res.status(503).json({
-        error: 'GEMINI_API_KEY_MISSING',
-        message: 'Configura GEMINI_API_KEY para generar banners con Nano Banana 2.1.'
-      });
-      return;
-    }
-    console.error('[generate-banner error]', err);
-    res.status(500).json({ error: 'BANNER_FAILED', message });
+    handleGeminiError(res, err, 'BANNER_FAILED', 'la generación del banner IA');
   }
 });
 
 app.listen(PORT, () => {
-  console.log(`LinkedIn Simulator + Gemini API escuchando en http://localhost:${PORT}`);
-  console.log(`GEMINI_API_KEY configurada: ${Boolean(process.env.GEMINI_API_KEY)}`);
+  console.log(`Server running on http://localhost:${PORT}`);
 });

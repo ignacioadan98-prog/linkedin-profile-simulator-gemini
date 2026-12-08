@@ -1,0 +1,7 @@
+{
+  "name": "Simulador LinkedIn 2026 & Vista Recruiter IA",
+  "description": "Crea y optimiza tu perfil de LinkedIn con IA desde cero o desde tu CV, con simulación exacta de la interfaz de LinkedIn Recruiter.",
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

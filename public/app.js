@@ -9,6 +9,10 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function getInitials(name) {
   const parts = String(name || 'US').trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return 'US';
@@ -27,6 +31,19 @@ function announce(msg) {
   requestAnimationFrame(() => { el.textContent = text; });
 }
 
+function showToast(message, kind = 'info') {
+  const region = $('toast-region');
+  if (!region) return;
+  const item = document.createElement('div');
+  item.className = `toast-item ${kind === 'error' ? 'is-error' : kind === 'success' ? 'is-success' : ''}`;
+  item.textContent = message;
+  region.append(item);
+  announce(message);
+  setTimeout(() => {
+    item.remove();
+  }, 4200);
+}
+
 /* Dialog closedby="any" fallback */
 if (!('closedBy' in HTMLDialogElement.prototype)) {
   const outside = (e, dialog) => {
@@ -40,7 +57,7 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
   }
 }
 
-/* Accessible Copy Button (Invoker Commands + click fallback + VoiceOver dedup) */
+/* Accessible Copy Button */
 const copyTimers = new WeakMap();
 let lastCopyMsg = '';
 
@@ -113,6 +130,7 @@ const state = {
   sourceName: '',
   model: 'gemini-4-hydrogen',
   mode: 'optimized',
+  workspaceView: 'editor', // 'editor' | 'recruiter'
   headlineKey: 'seoImpact',
   customHeadline: null,
   customAbout: null,
@@ -122,7 +140,25 @@ const state = {
   aiBannerDataUrl: '',
   svgBannerIdx: 0,
   tone: 'modern',
-  lang: 'es'
+  lang: 'es',
+  recruiter: {
+    booleanQuery: '',
+    layout: 'split', // 'split' | 'list'
+    activeTab: 'profile', // 'profile' | 'screening' | 'activity'
+    pipelineStage: 'Sin revisar',
+    titleScope: 'any', // 'any' | 'current'
+    selectedTitles: new Set(),
+    selectedLocations: new Set(),
+    selectedSkills: new Set(),
+    selectedLangs: new Set(),
+    minYears: 0,
+    spotOtw: false,
+    spotMetrics: true,
+    spotAuthentic: false,
+    notes: [],
+    inmailSubject: '',
+    inmailBody: ''
+  }
 };
 
 function getActiveHeadline() {
@@ -137,9 +173,115 @@ function getActiveAbout() {
   const p = state.profile;
   if (!p) return '';
   if (state.mode === 'original') {
-    return p.originalSummary || 'Tu CV no incluía un resumen profesional. Activa "Optimizado IA" para ver la versión generada por Gemini.';
+    return p.originalSummary || 'No se incluyó un resumen original. Activa "Optimizado IA" para ver la versión generada.';
   }
   return state.customAbout ?? p.optimizedAbout;
+}
+
+function getSearchableCorpus() {
+  const p = state.profile;
+  if (!p) return '';
+  return [
+    p.name,
+    p.location,
+    p.primaryRole,
+    getActiveHeadline(),
+    getActiveAbout(),
+    ...(p.openToRoles || []),
+    ...(p.top5Skills || []),
+    ...(p.allSkills || []),
+    ...(p.experience || []).flatMap((e) => [
+      e.role,
+      e.standardizedRole,
+      e.company,
+      e.location,
+      ...(e.linkedSkills || []),
+      ...(e.bullets || []).map((b) => b.optimized)
+    ]),
+    ...(p.education || []).map((ed) => `${ed.degree} ${ed.institution}`),
+    ...(p.certifications || []),
+    ...(p.languages || []).map((l) => `${l.name} ${l.level}`)
+  ]
+    .filter(Boolean)
+    .join(' \n ')
+    .toLowerCase();
+}
+
+function parseBooleanTerms(query) {
+  const raw = String(query || '').trim();
+  if (!raw) return [];
+  const terms = [];
+  const seen = new Set();
+  const pushTerm = (t) => {
+    const clean = t.trim().replace(/^["'()]+|["'()]+$/g, '').trim();
+    if (!clean || clean.length < 2) return;
+    if (/^(AND|OR|NOT)$/i.test(clean)) return;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      terms.push(clean);
+    }
+  };
+  const quoted = [...raw.matchAll(/"([^"]+)"/g)];
+  for (const m of quoted) pushTerm(m[1]);
+  const remainder = raw.replace(/"[^"]+"/g, ' ');
+  for (const part of remainder.split(/[\s(),]+/)) {
+    pushTerm(part);
+  }
+  return terms.slice(0, 14);
+}
+
+function highlightRecruiterText(text, terms, counterObj) {
+  const safe = escapeHtml(text || '');
+  const validTerms = [...new Set((terms || []).filter((t) => t && t.trim().length >= 2))]
+    .sort((a, b) => b.length - a.length);
+  if (!validTerms.length) return safe;
+  const pattern = new RegExp(`(${validTerms.map((t) => escapeRegExp(escapeHtml(t))).join('|')})`, 'gi');
+  return safe.replace(pattern, (match) => {
+    if (counterObj) counterObj.count += 1;
+    return `<mark class="rec-hl">${match}</mark>`;
+  });
+}
+
+function initRecruiterStateFromProfile(p) {
+  const r = state.recruiter;
+  r.booleanQuery = p.recruiterIntelligence?.booleanSearchQuery || `"${p.primaryRole}"`;
+  r.pipelineStage = 'Sin revisar';
+  r.titleScope = 'any';
+  r.selectedTitles = new Set([p.primaryRole].filter(Boolean));
+  r.selectedLocations = new Set(p.location ? [p.location] : []);
+  const seedSkills = (p.top5Skills?.length ? p.top5Skills : p.allSkills || []).slice(0, 3);
+  r.selectedSkills = new Set(seedSkills);
+  r.selectedLangs = new Set((p.languages || []).slice(0, 1).map((l) => l.name));
+  r.minYears = Math.max(0, Math.min(10, Math.floor((p.yearsExperience || 1) - 1)));
+  r.spotOtw = state.openToWork;
+  r.spotMetrics = true;
+  r.spotAuthentic = false;
+  r.notes = [];
+  r.inmailSubject = `Oportunidad para ${p.primaryRole} — nos llamó la atención tu experiencia`;
+  r.inmailBody =
+    p.recruiterIntelligence?.recruiterOutreachNote ||
+    `Hola ${p.name?.split(' ')[0] || ''}, vi tu perfil como ${p.primaryRole} y tu experiencia en ${(p.top5Skills || []).slice(0, 3).join(', ')}. Me encantaría compartirte un rol alineado a tu trayectoria.`;
+}
+
+function setWorkspaceView(view) {
+  state.workspaceView = view === 'recruiter' ? 'recruiter' : 'editor';
+  const isRec = state.workspaceView === 'recruiter';
+  document.body.classList.toggle('recruiter-mode', isRec);
+  $('btn-toggle-recruiter').setAttribute('aria-checked', String(isRec));
+  $('brand-wordmark').textContent = isRec ? 'LinkedIn Recruiter' : 'Simulador LinkedIn 2026';
+  $('editor-only-controls').hidden = isRec;
+  $('editor-workspace').hidden = isRec;
+  $('recruiter-workspace').hidden = !isRec;
+
+  if (isRec && state.profile) {
+    renderRecruiterView();
+    announce('Vista LinkedIn Recruiter activada. Mostrando búsqueda, filtros aplicados y previsualización de reclutador.');
+  } else if (state.profile) {
+    renderProfile();
+    announce('Vista de edición de perfil activada.');
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function renderSvgBanner(p) {
@@ -163,8 +305,8 @@ function renderSvgBanner(p) {
     <rect width="1200" height="300" fill="url(#bnGrad)"/>
     <circle cx="1050" cy="40" r="165" fill="#ffffff" fill-opacity="0.06"/>
     <circle cx="940" cy="285" r="135" fill="#ffffff" fill-opacity="0.05"/>
-    <text x="1140" y="138" text-anchor="end" fill="#ffffff" font-family="system-ui, sans-serif" font-size="30" font-weight="700">${role}</text>
-    <text x="1140" y="180" text-anchor="end" fill="#ffffff" fill-opacity="0.86" font-family="system-ui, sans-serif" font-size="16">${tags}</text>
+    <text x="1140" y="138" text-anchor="end" fill="#ffffff" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="30" font-weight="700">${role}</text>
+    <text x="1140" y="180" text-anchor="end" fill="#ffffff" fill-opacity="0.86" font-family="Public Sans, system-ui, sans-serif" font-size="16">${tags}</text>
   </svg>`;
 }
 
@@ -177,13 +319,12 @@ function renderProfile() {
   $('btn-mode-original').setAttribute('aria-pressed', String(!isOpt));
   $('source-title').textContent = `Perfil simulado desde: ${state.sourceName}`;
   $('source-sub').textContent = isOpt
-    ? `Optimizado con IA · Área: ${p.detectedTrack} · ${p.experience.length} puestos analizados`
-    : 'Vista comparativa del contenido original del CV';
-  $('model-badge').textContent = state.model;
+    ? `Optimizado con IA · Área: ${p.detectedTrack} · ${(p.experience || []).length} puestos analizados`
+    : 'Vista comparativa del contenido original';
 
   // Banner
   if (state.aiBannerDataUrl) {
-    $('banner-visual').innerHTML = `<img src="${escapeHtml(state.aiBannerDataUrl)}" alt="Banner profesional generado con Nano Banana 2.1">`;
+    $('banner-visual').innerHTML = `<img src="${escapeHtml(state.aiBannerDataUrl)}" alt="Banner profesional generado con IA" referrerPolicy="no-referrer">`;
   } else {
     $('banner-visual').innerHTML = renderSvgBanner(p);
   }
@@ -247,12 +388,12 @@ function renderProfile() {
 
   $('open-roles-list').textContent = (p.openToRoles || [p.primaryRole]).join(' · ');
 
-  // 2026 Recruiter Intelligence Card
+  // 2026 Recruiter Intelligence Card (unboxed zero-pill metadata)
   const intel = p.recruiterIntelligence || {};
   $('bool-query').textContent = intel.booleanSearchQuery || '';
   $('bool-tokens').innerHTML = (intel.booleanTokens || []).map((t) => `
-    <span class="badge ${t.matched ? 'tint-success' : 'tint-warning'}" title="${escapeHtml(t.foundIn)}">
-      ${t.matched ? '✓' : '×'} ${escapeHtml(t.term)} <span style="opacity:0.8;font-weight:400;">(${escapeHtml(t.foundIn)})</span>
+    <span class="${t.matched ? 'token-ok' : 'token-miss'}" title="${escapeHtml(t.foundIn)}">
+      ${t.matched ? '✓' : '×'} ${escapeHtml(t.term)} <span style="color:var(--muted);font-weight:400;">(${escapeHtml(t.foundIn)})</span>
     </span>
   `).join('');
 
@@ -264,7 +405,7 @@ function renderProfile() {
           <span style="color:var(--success);font-weight:600;">→ ${escapeHtml(c.replacement)}</span>
         </div>
       `).join('')
-    : `<p style="color:var(--success);font-weight:600;">✓ Sin clichés genéricos detectados en el CV.</p>`;
+    : `<p style="color:var(--success);font-weight:600;">✓ Sin clichés genéricos detectados.</p>`;
 
   $('outreach-note').textContent = intel.recruiterOutreachNote || '';
   $('title-std-note').textContent = intel.titleStandardizationNote ? `Títulos estándar: ${intel.titleStandardizationNote}` : '';
@@ -274,11 +415,11 @@ function renderProfile() {
   $('featured-grid').innerHTML = (p.featuredSuggestions || []).map((f) => `
     <div class="featured-card">
       <div>
-        <span class="badge">${escapeHtml(f.type)}</span>
+        <span class="featured-type">${escapeHtml(f.type)}</span>
         <p class="featured-title">${escapeHtml(f.title)}</p>
         <p class="featured-desc">${escapeHtml(f.description)}</p>
       </div>
-      <span class="link-text" style="font-size:0.75rem;">Sugerencia destacada →</span>
+      <span class="link-text" style="font-size:0.75rem;">Evidencia recomendada</span>
     </div>
   `).join('');
 
@@ -302,7 +443,7 @@ function renderProfile() {
   }
 
   const top5 = (p.top5Skills?.length ? p.top5Skills : p.allSkills || []).slice(0, 5);
-  $('top5-skills').innerHTML = top5.map((s) => `<span class="badge">${escapeHtml(s)}</span>`).join('');
+  $('top5-skills').textContent = top5.join(' · ');
 
   // Experience
   $('exp-list').innerHTML = (p.experience || []).map((exp, idx) => {
@@ -317,18 +458,21 @@ function renderProfile() {
           <div class="exp-meta">
             <span class="org-badge" style="width:40px;height:40px;font-size:0.8rem;">${escapeHtml(getInitials(exp.company || exp.role))}</span>
             <div>
-              <h3 class="exp-role">${escapeHtml(displayRole)} ${roleChanged ? `<span class="badge tint-brand" style="font-weight:600;margin-left:0.25rem;">Título estándar (CV: ${escapeHtml(exp.role)})</span>` : ''}</h3>
+              <h3 class="exp-role">${escapeHtml(displayRole)} ${roleChanged ? `<span class="exp-role-note">· Título estándar (original: ${escapeHtml(exp.role)})</span>` : ''}</h3>
               <p class="exp-company">${escapeHtml(exp.company)}</p>
               <p class="exp-dates">${escapeHtml(exp.dates)}${exp.location ? ' · ' + escapeHtml(exp.location) : ''}</p>
             </div>
           </div>
-          <span class="copy-wrap">
-            <button type="button" class="btn btn-secondary btn-icon copy-btn" command="--copy" commandfor="${copyId}" aria-label="Copiar experiencia ${escapeHtml(exp.role)}">
-              <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-              <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-            </button>
-            <span class="copy-tip" role="status"></span>
-          </span>
+          <div style="display:flex;gap:0.35rem;align-items:center;">
+            <button type="button" class="btn btn-secondary btn-sm" data-enhance-exp="${idx}">Mejorar IA</button>
+            <span class="copy-wrap">
+              <button type="button" class="btn btn-secondary btn-icon copy-btn" command="--copy" commandfor="${copyId}" aria-label="Copiar experiencia ${escapeHtml(exp.role)}">
+                <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              </button>
+              <span class="copy-tip" role="status"></span>
+            </span>
+          </div>
         </div>
         <div id="${copyId}" class="visually-hidden">${escapeHtml(plain)}</div>
         <ul class="bullet-list">
@@ -337,9 +481,8 @@ function renderProfile() {
               <span class="bullet-dot" aria-hidden="true">•</span>
               <div>
                 <span>${escapeHtml(isOpt ? b.optimized : b.original)}</span>
-                ${isOpt && b.hasMetric ? ' <span class="badge tint-success">Métrica ✓</span>' : ''}
-                ${isOpt && b.improved ? ' <span class="badge tint-brand">Optimizado IA</span>' : ''}
-                ${isOpt && !b.hasMetric && b.metricSuggestion ? `<span class="metric-hint">Sugerencia: ${escapeHtml(b.metricSuggestion)}</span>` : ''}
+                ${isOpt && b.hasMetric ? '<span class="bullet-tag-ok">· Métrica verificable</span>' : ''}
+                ${isOpt && !b.hasMetric && b.metricSuggestion ? `<span class="metric-hint">Sugerencia de métrica: ${escapeHtml(b.metricSuggestion)}</span>` : ''}
               </div>
             </li>
           `).join('')}
@@ -374,7 +517,7 @@ function renderProfile() {
           ${ed.dates ? `<p style="color:var(--muted);">${escapeHtml(ed.dates)}</p>` : ''}
         </li>
       `).join('')
-    : `<li style="color:var(--muted);">No se detectó educación en el CV.</li>`;
+    : `<li style="color:var(--muted);">No se detectó educación en el perfil.</li>`;
 
   $('certs-wrap').hidden = !(p.certifications?.length);
   $('certs-list').innerHTML = (p.certifications || []).map((c) => `<li>• ${escapeHtml(c)}</li>`).join('');
@@ -397,7 +540,7 @@ function renderProfile() {
   const scoreColor = score >= 82 ? 'var(--success)' : (score >= 60 ? 'var(--warning)' : 'var(--error)');
   ring.style.stroke = scoreColor;
   $('score-tier').textContent = audit.tier || 'Evaluado';
-  $('score-tier').className = `badge ${score >= 82 ? 'tint-success' : (score >= 60 ? 'tint-warning' : 'tint-error')}`;
+  $('score-tier').style.color = scoreColor;
   $('score-summary').textContent = audit.summary || '';
 
   $('score-breakdown').innerHTML = (audit.breakdown || []).map((b) => {
@@ -414,12 +557,12 @@ function renderProfile() {
     `;
   }).join('');
 
-  // Calibrated Screening (gemini-decision-1)
+  // Calibrated Screening
   const sc = state.calibratedScreening;
   if (sc && sc.signals?.length) {
     $('screening-card').hidden = false;
-    $('screen-overall').textContent = `${sc.overallReadiness}% Listo`;
-    $('screen-overall').className = `badge ${sc.overallReadiness >= 80 ? 'tint-success' : (sc.overallReadiness >= 60 ? 'tint-warning' : 'tint-error')}`;
+    $('screen-overall').textContent = `${sc.overallReadiness}% listo`;
+    $('screen-overall').style.color = sc.overallReadiness >= 80 ? 'var(--success)' : (sc.overallReadiness >= 60 ? 'var(--warning)' : 'var(--error)');
     $('screening-signals').innerHTML = sc.signals.map((sig) => {
       const col = sig.value >= 75 ? 'var(--success)' : (sig.value >= 50 ? 'var(--warning)' : 'var(--error)');
       return `
@@ -440,9 +583,9 @@ function renderProfile() {
     $('screening-card').hidden = true;
   }
 
-  // Recruiter Preview
+  // Mini Recruiter Preview in sidebar
   if (state.avatarDataUrl) {
-    $('rec-avatar').innerHTML = `<img src="${escapeHtml(state.avatarDataUrl)}" alt="">`;
+    $('rec-avatar').innerHTML = `<img src="${escapeHtml(state.avatarDataUrl)}" alt="" referrerPolicy="no-referrer">`;
   } else {
     $('rec-avatar').textContent = initials;
   }
@@ -452,7 +595,7 @@ function renderProfile() {
   $('rec-current').textContent = p.experience?.[0]
     ? `${p.experience[0].standardizedRole || p.experience[0].role}${p.experience[0].company ? ' en ' + p.experience[0].company : ''}`
     : p.primaryRole;
-  $('rec-tags').innerHTML = top5.slice(0, 4).map((s) => `<span class="badge tint-brand">${escapeHtml(s)}</span>`).join('');
+  $('rec-tags').textContent = top5.slice(0, 4).join(' · ');
 
   // Checklist
   $('action-list').innerHTML = (audit.actions || []).map((a) => `
@@ -473,6 +616,374 @@ function renderProfile() {
   $('reopt-lang').value = state.lang;
 }
 
+/* =========================================================
+   EXACT LINKEDIN RECRUITER PERSPECTIVE RENDERER
+   ========================================================= */
+function evaluateRecruiterFilters() {
+  const p = state.profile;
+  const r = state.recruiter;
+  const corpus = getSearchableCorpus();
+  const hlLower = getActiveHeadline().toLowerCase();
+  const expList = p.experience || [];
+  const currentTitles = expList[0] ? `${expList[0].role} ${expList[0].standardizedRole}`.toLowerCase() : hlLower;
+  const allTitles = [p.primaryRole, ...(p.openToRoles || []), hlLower, ...expList.flatMap((e) => [e.role, e.standardizedRole])]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  const allSkillsLower = new Set((p.allSkills || []).map((s) => s.toLowerCase()));
+  const allLangsLower = (p.languages || []).map((l) => l.name.toLowerCase());
+
+  const checks = [];
+  const failures = [];
+  const missingSkillFixes = [];
+
+  // 1. Title filter
+  if (r.selectedTitles.size > 0) {
+    const scopeHaystack = r.titleScope === 'current' ? `${currentTitles} ${hlLower}` : allTitles;
+    const matchedAnyTitle = [...r.selectedTitles].some((t) => scopeHaystack.includes(t.toLowerCase()));
+    checks.push({ label: 'Título de puesto', pass: matchedAnyTitle });
+    if (!matchedAnyTitle) {
+      failures.push(`Título (${r.titleScope === 'current' ? 'solo actual' : 'actual/anterior'})`);
+    }
+  }
+
+  // 2. Location filter
+  if (r.selectedLocations.size > 0) {
+    const locHaystack = `${p.location || ''} ${expList.map((e) => e.location).join(' ')}`.toLowerCase();
+    const matchedLoc = [...r.selectedLocations].some((loc) => {
+      if (loc === 'Remoto') return /remoto|remote|híbrido|hybrid/i.test(locHaystack);
+      return locHaystack.includes(loc.toLowerCase());
+    });
+    checks.push({ label: 'Ubicación', pass: matchedLoc });
+    if (!matchedLoc) failures.push('Ubicación / Remoto');
+  }
+
+  // 3. Skills filter (AND logic like LinkedIn Recruiter required skills)
+  for (const sk of r.selectedSkills) {
+    const hasSkill = allSkillsLower.has(sk.toLowerCase()) || corpus.includes(sk.toLowerCase());
+    checks.push({ label: `Aptitud: ${sk}`, pass: hasSkill });
+    if (!hasSkill) {
+      failures.push(`Aptitud "${sk}"`);
+      missingSkillFixes.push(sk);
+    }
+  }
+
+  // 4. Min years experience
+  if (r.minYears > 0) {
+    const yrsOk = (p.yearsExperience || 0) >= r.minYears;
+    checks.push({ label: `Experiencia ≥ ${r.minYears} años`, pass: yrsOk });
+    if (!yrsOk) failures.push(`Mín. ${r.minYears} años (perfil: ${p.yearsExperience || 0})`);
+  }
+
+  // 5. Spotlights
+  if (r.spotOtw) {
+    checks.push({ label: 'Spotlight: Abierto a oportunidades', pass: state.openToWork });
+    if (!state.openToWork) failures.push('Marco #OpenToWork inactivo');
+  }
+  if (r.spotMetrics) {
+    const hasMetrics = expList.some((e) => (e.bullets || []).some((b) => b.hasMetric));
+    checks.push({ label: 'Spotlight: Logros cuantificados', pass: hasMetrics });
+    if (!hasMetrics) failures.push('Sin métricas verificables en experiencia');
+  }
+  if (r.spotAuthentic) {
+    const noCliches = !(p.recruiterIntelligence?.aiClicheAlerts?.length);
+    checks.push({ label: 'Spotlight: Sin clichés genéricos IA', pass: noCliches });
+    if (!noCliches) failures.push('Contiene alertas de clichés IA');
+  }
+
+  // 6. Languages
+  for (const lang of r.selectedLangs) {
+    const langOk = allLangsLower.some((l) => l.includes(lang.toLowerCase()));
+    checks.push({ label: `Idioma: ${lang}`, pass: langOk });
+    if (!langOk) failures.push(`Idioma "${lang}"`);
+  }
+
+  // 7. Boolean terms evaluation
+  const boolTerms = parseBooleanTerms(r.booleanQuery);
+  const boolEval = boolTerms.map((term) => ({
+    term,
+    matched: corpus.includes(term.toLowerCase())
+  }));
+  const boolMatchedCount = boolEval.filter((b) => b.matched).length;
+  const boolPct = boolEval.length ? Math.round((boolMatchedCount / boolEval.length) * 100) : 100;
+
+  const passedCount = checks.filter((c) => c.pass).length;
+  const totalCount = checks.length;
+  const matchRatio = totalCount ? Math.round((passedCount / totalCount) * 100) : 100;
+  const visible = failures.length === 0;
+
+  return {
+    checks,
+    failures,
+    missingSkillFixes,
+    passedCount,
+    totalCount,
+    matchRatio,
+    visible,
+    boolTerms,
+    boolEval,
+    boolMatchedCount,
+    boolPct
+  };
+}
+
+function renderRecruiterView() {
+  const p = state.profile;
+  if (!p) return;
+  const r = state.recruiter;
+  const evalRes = evaluateRecruiterFilters();
+
+  // Top Recruiter Chrome
+  $('rec-project-title').textContent = `Contratación — ${p.primaryRole}`;
+  $('rec-result-count').textContent = evalRes.visible ? '1 candidato visible' : '0 visibles (filtrado fuera)';
+  $('rec-match-ratio').textContent = `Filtros: ${evalRes.passedCount}/${evalRes.totalCount} (${evalRes.matchRatio}%)`;
+  $('rec-pipeline-status').textContent = `Etapa: ${r.pipelineStage}`;
+  $('rec-bool-input').value = r.booleanQuery;
+
+  // Layout mode
+  const isSplit = r.layout === 'split';
+  $('btn-rec-layout-split').setAttribute('aria-pressed', String(isSplit));
+  $('btn-rec-layout-list').setAttribute('aria-pressed', String(!isSplit));
+  $('rec-full-profile').hidden = !isSplit;
+
+  // Left Filter Rail
+  $('rec-filters-count').textContent = `${evalRes.totalCount} criterios activos · ${evalRes.passedCount} cumplidos`;
+  $('rec-title-scope').value = r.titleScope;
+
+  const titleCandidates = [...new Set([p.primaryRole, ...(p.openToRoles || [])].filter(Boolean))].slice(0, 5);
+  $('rec-filter-titles').innerHTML = titleCandidates.map((t) => `
+    <button type="button" class="rec-flt-btn" data-flt-title="${escapeHtml(t)}" aria-pressed="${r.selectedTitles.has(t)}">${escapeHtml(t)}</button>
+  `).join('');
+
+  const locCandidates = [...new Set([p.location, 'Remoto'].filter(Boolean))];
+  $('rec-filter-locations').innerHTML = locCandidates.map((loc) => `
+    <button type="button" class="rec-flt-btn" data-flt-loc="${escapeHtml(loc)}" aria-pressed="${r.selectedLocations.has(loc)}">${escapeHtml(loc)}</button>
+  `).join('');
+
+  const presentSkills = (p.allSkills || []).slice(0, 10);
+  $('rec-filter-skills-present').innerHTML = presentSkills.map((sk) => `
+    <button type="button" class="rec-flt-btn" data-flt-skill="${escapeHtml(sk)}" aria-pressed="${r.selectedSkills.has(sk)}">${escapeHtml(sk)}</button>
+  `).join('');
+
+  const missingSkills = (p.missingKeywords2026 || []).filter((k) => !(p.allSkills || []).includes(k));
+  $('rec-filter-skills-missing').innerHTML = missingSkills.length
+    ? missingSkills.map((sk) => `
+        <button type="button" class="rec-flt-btn is-missing" data-flt-skill="${escapeHtml(sk)}" aria-pressed="${r.selectedSkills.has(sk)}">${escapeHtml(sk)}</button>
+      `).join('')
+    : `<span class="rec-filter-caption">Todas las keywords sugeridas están en tu perfil.</span>`;
+
+  $('rec-min-years').value = String(r.minYears);
+  $('rec-min-years-val').textContent = `Mín. ${r.minYears} años`;
+  $('flt-spot-otw').checked = r.spotOtw;
+  $('flt-spot-metrics').checked = r.spotMetrics;
+  $('flt-spot-authentic').checked = r.spotAuthentic;
+
+  const langList = (p.languages || []).map((l) => l.name);
+  $('rec-filter-langs').innerHTML = langList.length
+    ? langList.map((ln) => `
+        <button type="button" class="rec-flt-btn" data-flt-lang="${escapeHtml(ln)}" aria-pressed="${r.selectedLangs.has(ln)}">${escapeHtml(ln)}</button>
+      `).join('')
+    : `<span class="rec-filter-caption">Sin idiomas registrados</span>`;
+
+  $('rec-filter-bool-tokens').innerHTML = evalRes.boolEval.length
+    ? evalRes.boolEval.map((b) => `
+        <div class="rec-bool-row">
+          <span class="${b.matched ? 'token-ok' : 'token-miss'}">${b.matched ? '✓' : '×'} ${escapeHtml(b.term)}</span>
+          <span style="color:var(--muted);">${b.matched ? 'Match' : 'Ausente'}</span>
+        </div>
+      `).join('')
+    : `<span class="rec-filter-caption">Escribe palabras clave en la barra superior.</span>`;
+
+  // Verdict Banner
+  const verdictEl = $('rec-verdict-bar');
+  verdictEl.classList.toggle('is-pass', evalRes.visible);
+  verdictEl.classList.toggle('is-blocked', !evalRes.visible);
+  if (evalRes.visible) {
+    $('rec-verdict-title').textContent = 'Visible en resultados de LinkedIn Recruiter';
+    $('rec-verdict-detail').textContent = `Cumple ${evalRes.passedCount} de ${evalRes.totalCount} filtros aplicados y ${evalRes.boolMatchedCount}/${evalRes.boolEval.length} términos de la consulta booleana.`;
+    $('rec-verdict-actions').innerHTML = `
+      <button type="button" class="btn btn-secondary btn-sm" data-rec-action="editor">Ajustar en Editor</button>
+    `;
+  } else {
+    $('rec-verdict-title').textContent = `Perfil excluido por ${evalRes.failures.length} filtro(s) aplicado(s)`;
+    $('rec-verdict-detail').textContent = `No aparece en la búsqueda actual porque falla: ${evalRes.failures.join(' · ')}.`;
+    const actionBtns = [];
+    if (evalRes.missingSkillFixes.length > 0) {
+      const firstMissing = evalRes.missingSkillFixes[0];
+      actionBtns.push(`<button type="button" class="btn btn-primary btn-sm" data-rec-add-skill="${escapeHtml(firstMissing)}">+ Añadir "${escapeHtml(firstMissing)}" al perfil</button>`);
+    }
+    if (r.spotOtw && !state.openToWork) {
+      actionBtns.push(`<button type="button" class="btn btn-primary btn-sm" data-rec-action="enable-otw">Activar #OpenToWork</button>`);
+    }
+    actionBtns.push(`<button type="button" class="btn btn-secondary btn-sm" data-rec-action="editor">Ir al Editor</button>`);
+    $('rec-verdict-actions').innerHTML = actionBtns.join('');
+  }
+
+  // Highlighting terms = Boolean terms + active skill filters
+  const highlightTerms = [...evalRes.boolTerms, ...r.selectedSkills];
+  const hlCounter = { count: 0 };
+
+  // 1. Exact LinkedIn Recruiter Search Result Preview Card
+  const initials = getInitials(p.name);
+  const avatarEl = $('rec-card-avatar');
+  avatarEl.classList.toggle('has-otw', state.openToWork);
+  if (state.avatarDataUrl) {
+    avatarEl.innerHTML = `<img src="${escapeHtml(state.avatarDataUrl)}" alt="" referrerPolicy="no-referrer">`;
+  } else {
+    avatarEl.textContent = initials;
+  }
+
+  const hl = getActiveHeadline();
+  $('rec-card-name').textContent = p.name;
+  $('rec-card-otw').hidden = !state.openToWork;
+  $('rec-card-headline').innerHTML = highlightRecruiterText(hl, highlightTerms, hlCounter);
+  $('rec-card-meta').textContent = `${p.location || 'Ubicación por confirmar'} · ${p.detectedTrack} · +${p.yearsExperience || 1} años de experiencia`;
+
+  const foldOk = hl.length <= 220;
+  const mobilePreview = hl.slice(0, 70);
+  $('rec-fold-status').textContent = `Titular: ${hl.length}/220 chars · Primeros 70: "${mobilePreview}${hl.length > 70 ? '…' : ''}"${foldOk ? '' : ' (excede límite)'}`;
+
+  const exp0 = p.experience?.[0];
+  const exp1 = p.experience?.[1];
+  $('rec-kv-current').innerHTML = exp0
+    ? highlightRecruiterText(`${exp0.standardizedRole || exp0.role} en ${exp0.company} (${exp0.dates})`, highlightTerms, hlCounter)
+    : escapeHtml(p.primaryRole);
+  $('rec-kv-prev').innerHTML = exp1
+    ? highlightRecruiterText(`${exp1.standardizedRole || exp1.role} en ${exp1.company} (${exp1.dates})`, highlightTerms, hlCounter)
+    : '<span style="color:var(--muted);">—</span>';
+  $('rec-kv-edu').textContent = p.education?.[0]
+    ? `${p.education[0].degree}${p.education[0].institution ? ' · ' + p.education[0].institution : ''}`
+    : '—';
+
+  const allSkills = p.allSkills || [];
+  const activeSkillsLower = new Set([...r.selectedSkills, ...evalRes.boolTerms].map((s) => s.toLowerCase()));
+  const matchedSkills = allSkills.filter((sk) => activeSkillsLower.has(sk.toLowerCase()) || [...activeSkillsLower].some((term) => sk.toLowerCase().includes(term)));
+  const otherSkills = allSkills.filter((sk) => !matchedSkills.includes(sk));
+
+  $('rec-kv-skills').innerHTML = matchedSkills.length
+    ? matchedSkills.slice(0, 6).map((s) => `<mark class="rec-hl">${escapeHtml(s)}</mark>`).join(' · ')
+    : escapeHtml(allSkills.slice(0, 5).join(' · '));
+
+  const prob6s = state.calibratedScreening?.signals?.find((s) => s.id === 'passes_6s_scan');
+  $('rec-spotlight-line').innerHTML = [
+    state.openToWork ? '<span class="rec-spotlight-ok">✓ Abierto a oportunidades</span>' : '<span>Modo pasivo (sin #OpenToWork)</span>',
+    `<span class="rec-spotlight-ok">✓ ${matchedSkills.length}/${allSkills.length} aptitudes coinciden con búsqueda</span>`,
+    prob6s ? `<span>Filtro 6s IA: <strong>${prob6s.value}%</strong></span>` : ''
+  ].filter(Boolean).join('');
+
+  $('rec-stage-select').value = r.pipelineStage;
+
+  // 2. Full LinkedIn Recruiter Sheet KPIs & Tabs
+  $('rec-kpi-skills').textContent = `Skills match: ${matchedSkills.length}/${Math.max(1, r.selectedSkills.size)}`;
+  $('rec-kpi-bool').textContent = `Booleano: ${evalRes.boolPct}%`;
+  $('rec-kpi-score').textContent = `Auditoría: ${Math.round(p.audit?.totalScore || 0)}/100`;
+
+  document.querySelectorAll('.rec-sheet-tab').forEach((tab) => {
+    tab.setAttribute('aria-selected', String(tab.dataset.recTab === r.activeTab));
+  });
+  $('rec-panel-profile').hidden = r.activeTab !== 'profile';
+  $('rec-panel-screening').hidden = r.activeTab !== 'screening';
+  $('rec-panel-activity').hidden = r.activeTab !== 'activity';
+
+  // Tab 1: Full Profile
+  $('rec-hl-filters').textContent = evalRes.visible
+    ? `Supera todos los filtros activos (${evalRes.passedCount}/${evalRes.totalCount}). Alta prioridad para contacto.`
+    : `Bloqueado en ${evalRes.failures.length} filtro(s): ${evalRes.failures.join(', ')}.`;
+  $('rec-hl-roles').textContent = (p.openToRoles || [p.primaryRole]).join(' · ');
+  $('rec-hl-market').textContent = p.recruiterIntelligence?.jobMatchSummary || 'Perfil alineado a búsqueda estándar de mercado.';
+
+  $('rec-full-about').innerHTML = highlightRecruiterText(getActiveAbout(), highlightTerms, hlCounter);
+  $('rec-exp-years-note').textContent = `(${p.yearsExperience || 1} años totales)`;
+
+  $('rec-full-exp').innerHTML = (p.experience || []).map((exp) => {
+    const title = exp.standardizedRole || exp.role;
+    return `
+      <li class="rec-exp-item">
+        <span class="org-badge" style="width:38px;height:38px;">${escapeHtml(getInitials(exp.company || title))}</span>
+        <div style="min-width:0;flex:1;">
+          <p class="exp-role">${highlightRecruiterText(title, highlightTerms, hlCounter)}</p>
+          <p class="exp-company">${escapeHtml(exp.company)} <span style="color:var(--muted);font-weight:400;">· ${escapeHtml(exp.dates)}${exp.location ? ' · ' + escapeHtml(exp.location) : ''}</span></p>
+          <ul class="bullet-list" style="margin-top:0.4rem;">
+            ${(exp.bullets || []).map((b) => `
+              <li class="bullet-row">
+                <span class="bullet-dot" aria-hidden="true">•</span>
+                <span>${highlightRecruiterText(b.optimized, highlightTerms, hlCounter)}</span>
+              </li>
+            `).join('')}
+          </ul>
+          ${exp.linkedSkills?.length ? `<p class="linked-skills" style="margin-top:0.35rem;"><strong>Aptitudes del puesto:</strong> ${exp.linkedSkills.map((sk) => highlightRecruiterText(sk, highlightTerms, hlCounter)).join(' · ')}</p>` : ''}
+        </div>
+      </li>
+    `;
+  }).join('');
+
+  $('rec-skills-matched').innerHTML = matchedSkills.length
+    ? matchedSkills.map((sk) => `<span class="rec-skill-match-word">✓ ${escapeHtml(sk)}</span>`).join(' · ')
+    : '<span style="color:var(--muted);">Ninguna aptitud coincide con los términos actuales.</span>';
+  $('rec-skills-other').textContent = otherSkills.length ? otherSkills.join(' · ') : '—';
+
+  $('rec-full-edu').innerHTML = [
+    ...(p.education || []).map((ed) => `<li><strong>${escapeHtml(ed.degree)}</strong><p style="color:var(--muted);">${escapeHtml(ed.institution)}${ed.dates ? ' · ' + escapeHtml(ed.dates) : ''}</p></li>`),
+    ...(p.certifications || []).map((c) => `<li>Certificación: ${escapeHtml(c)}</li>`)
+  ].join('') || '<li style="color:var(--muted);">Sin datos educativos registrados.</li>';
+
+  $('rec-full-lang').innerHTML = (p.languages || []).map((l) => `
+    <li style="display:flex;justify-content:space-between;gap:0.5rem;">
+      <strong>${escapeHtml(l.name)}</strong>
+      <span style="color:var(--muted);">${escapeHtml(l.level)}</span>
+    </li>
+  `).join('') || '<li style="color:var(--muted);">Sin idiomas registrados.</li>';
+
+  // Tab 2: Calibrated Screening
+  const sc = state.calibratedScreening;
+  $('rec-calibrated-grid').innerHTML = sc?.signals?.length
+    ? sc.signals.map((sig) => {
+        const col = sig.value >= 75 ? 'var(--success)' : (sig.value >= 50 ? 'var(--warning)' : 'var(--error)');
+        return `
+          <div class="signal-item">
+            <div style="display:flex;justify-content:space-between;gap:0.4rem;align-items:baseline;">
+              <strong>${escapeHtml(sig.label)}</strong>
+              <span style="font-weight:700;color:${col};font-variant-numeric:tabular-nums;">${sig.value}%</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill" style="width:${sig.value}%;background:${col};"></div></div>
+            <div style="display:flex;justify-content:space-between;margin-top:0.28rem;color:var(--muted);font-size:0.74rem;">
+              <span>${escapeHtml(sig.verdict)}</span>
+              <span>Confianza: ${sig.confidence}%</span>
+            </div>
+          </div>
+        `;
+      }).join('')
+    : `<p class="sec-sub">Pulsa "Recalibrar evaluación IA" para ejecutar el screening calibrado sobre este perfil.</p>`;
+
+  $('rec-std-title-note').textContent = p.recruiterIntelligence?.titleStandardizationNote || '';
+  const cliches = p.recruiterIntelligence?.aiClicheAlerts || [];
+  $('rec-cliches-box').innerHTML = cliches.length
+    ? cliches.map((c) => `
+        <div class="cliche-row">
+          <span style="color:var(--warning);font-weight:700;">Cliché detectado: "${escapeHtml(c.phrase)}"</span>
+          <span style="color:var(--muted);">${escapeHtml(c.reason)}</span>
+          <span style="color:var(--success);font-weight:600;">Reemplazo sugerido: ${escapeHtml(c.replacement)}</span>
+        </div>
+      `).join('')
+    : `<p style="color:var(--success);font-weight:600;">✓ Perfil libre de clichés genéricos detectables por reclutadores.</p>`;
+
+  // Tab 3: Notes & InMail
+  $('rec-notes-list').innerHTML = r.notes.length
+    ? r.notes.map((n) => `
+        <li class="rec-note-item">
+          <p class="rec-note-meta">Reclutador · ${escapeHtml(n.time)}</p>
+          <p>${escapeHtml(n.text)}</p>
+        </li>
+      `).join('')
+    : `<li class="sec-sub">Aún no hay notas guardadas para este candidato.</li>`;
+
+  $('rec-inmail-subject').textContent = r.inmailSubject;
+  $('rec-inmail-body').textContent = r.inmailBody;
+
+  // Update highlight counter in Recruiter top subbar
+  $('rec-hl-count').textContent = `${hlCounter.count} coincidencias resaltadas`;
+}
+
 function buildMarkdownExport() {
   const p = state.profile;
   if (!p) return '';
@@ -480,7 +991,7 @@ function buildMarkdownExport() {
   const about = getActiveAbout();
   return [
     `# Perfil de LinkedIn 2026 — ${p.name}`,
-    `> Generado con Gemini (${state.model}) · Puntuación: ${p.audit?.totalScore ?? '-'}/100`,
+    `> Puntuación de auditoría: ${p.audit?.totalScore ?? '-'}/100`,
     '',
     '## Cabecera',
     `- **Nombre:** ${p.name}`,
@@ -496,7 +1007,7 @@ function buildMarkdownExport() {
     '',
     '## Experiencia',
     ...(p.experience || []).flatMap((e) => [
-      `### ${e.role} — ${e.company}`,
+      `### ${e.standardizedRole || e.role} — ${e.company}`,
       `*${e.dates}${e.location ? ' · ' + e.location : ''}*`,
       ...(e.bullets || []).map((b) => `- ${b.optimized}`),
       ''
@@ -513,8 +1024,8 @@ function buildMarkdownExport() {
   ].join('\n');
 }
 
-/* API Calls */
-function setLoading(active, title = 'Analizando CV con Gemini 4 Hydrogen…', detail = 'Extrayendo experiencia, redactando variantes SEO del titular y calculando puntuación de reclutadores.') {
+/* API Loading & Transitions */
+function setLoading(active, title = 'Creando perfil de LinkedIn con IA…', detail = 'Estructurando experiencia, variantes SEO, consulta booleana y vista LinkedIn Recruiter.') {
   $('loading-box').hidden = !active;
   $('loading-title').textContent = title;
   $('loading-detail').textContent = detail;
@@ -526,17 +1037,38 @@ function showUploadError(msg) {
   $('upload-error').hidden = false;
 }
 
+function activateProfileWorkspace(data, jobDescription = '') {
+  state.profile = data.profile;
+  state.calibratedScreening = data.calibratedScreening || null;
+  state.sourceName = data.sourceName || 'Perfil generado con IA';
+  state.jobDescription = jobDescription;
+  state.model = data.models?.analysis || 'gemini-4-hydrogen';
+  state.mode = 'optimized';
+  state.headlineKey = 'seoImpact';
+  state.customHeadline = null;
+  state.customAbout = null;
+  state.aiBannerDataUrl = '';
+  state.aboutExpanded = false;
+
+  initRecruiterStateFromProfile(state.profile);
+
+  $('upload-view').hidden = true;
+  $('simulator-view').hidden = false;
+  $('workspace-controls').hidden = false;
+  setWorkspaceView('editor');
+  showToast(`Perfil listo para ${state.profile.name}. Puedes alternar a "Vista LinkedIn Recruiter" en la barra superior.`, 'success');
+}
+
 async function submitAnalysis({ file, cvText, sampleId }) {
   setLoading(
     true,
-    'Analizando CV con Gemini 4 Hydrogen + Decisions API…',
-    'Evaluando búsqueda booleana 2026, filtro anti-clichés IA, logros cuantificados y probabilidades calibradas de reclutadores.'
+    'Analizando CV y generando perfil con IA…',
+    'Extrayendo experiencia, creando variantes de titular, búsqueda booleana y screening calibrado de reclutadores.'
   );
   state.tone = $('init-tone').value;
   state.lang = $('init-lang').value;
   const targetRole = $('init-target-role').value.trim();
   const jobDescription = $('init-jd').value.trim();
-  state.jobDescription = jobDescription;
 
   try {
     let res;
@@ -557,29 +1089,8 @@ async function submitAnalysis({ file, cvText, sampleId }) {
     }
 
     const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.message || 'No se pudo procesar el CV.');
-    }
-
-    state.profile = data.profile;
-    state.calibratedScreening = data.calibratedScreening || null;
-    state.sourceName = data.sourceName;
-    state.model = data.models?.screening
-      ? `${data.models.analysis} + ${data.models.screening}`
-      : (data.models?.analysis || 'gemini-4-hydrogen');
-    state.mode = 'optimized';
-    state.headlineKey = 'seoImpact';
-    state.customHeadline = null;
-    state.customAbout = null;
-    state.aiBannerDataUrl = '';
-    state.aboutExpanded = false;
-
-    $('upload-view').hidden = true;
-    $('simulator-view').hidden = false;
-    $('workspace-controls').hidden = false;
-    renderProfile();
-    announce(`Perfil de LinkedIn generado con Gemini para ${state.profile.name}.`);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (!res.ok) throw new Error(data.message || 'No se pudo procesar el CV.');
+    activateProfileWorkspace(data, jobDescription);
   } catch (err) {
     showUploadError(err instanceof Error ? err.message : 'Error al conectar con el servidor.');
   } finally {
@@ -587,27 +1098,84 @@ async function submitAnalysis({ file, cvText, sampleId }) {
   }
 }
 
-/* Health Check */
-async function checkHealth() {
-  try {
-    const res = await fetch('/api/health');
-    const data = await res.json();
-    const pill = $('api-status-pill');
-    if (data.geminiConfigured) {
-      pill.classList.add('is-online');
-      $('api-status-text').textContent = `Gemini activo (${data.models.analysis})`;
-      $('api-key-warning').hidden = true;
-    } else {
-      pill.classList.remove('is-online');
-      $('api-status-text').textContent = 'Falta GEMINI_API_KEY';
-      $('api-key-warning').hidden = false;
-    }
-  } catch {
-    $('api-status-text').textContent = 'Servidor desconectado';
-  }
-}
+/* =========================================================
+   EVENT LISTENERS
+   ========================================================= */
 
-/* Event Listeners */
+/* Start View Tabs (Upload CV vs Create from Scratch) */
+function switchStartTab(tabName) {
+  const isScratch = tabName === 'scratch';
+  $('tab-cv').setAttribute('aria-selected', String(!isScratch));
+  $('tab-scratch').setAttribute('aria-selected', String(isScratch));
+  $('panel-cv').hidden = isScratch;
+  $('panel-scratch').hidden = !isScratch;
+  $('upload-error').hidden = true;
+}
+$('tab-cv').addEventListener('click', () => switchStartTab('cv'));
+$('tab-scratch').addEventListener('click', () => switchStartTab('scratch'));
+
+$('btn-fill-demo-scratch').addEventListener('click', () => {
+  $('sc-name').value = 'Mateo Navarro Ruiz';
+  $('sc-role').value = 'Senior Frontend & Design Systems Engineer';
+  $('sc-seniority').value = 'Senior';
+  $('sc-years').value = '6';
+  $('sc-location').value = 'Barcelona, España (Híbrido / Remoto)';
+  $('sc-skills').value = 'TypeScript, React, Next.js, Design Systems, Accessibility WCAG, Testing, GraphQL, Node.js, CI/CD';
+  $('sc-background').value = `Actual (2023 - Presente): Frontend Tech Lead en VervePay (fintech B2B). Lidero un equipo de 4 ingenieros frontend. Construimos el Design System multi-marca usado por 6 squads, reduciendo tiempos de entrega de UI en 40% y mejorando Core Web Vitals (LCP de 3.8s a 1.4s).\nAnterior (2020 - 2023): Frontend Engineer en CloudMetrics. Migré el dashboard de analítica en tiempo real a React + TypeScript para +25,000 usuarios activos y establecí suite E2E con Playwright.`;
+  $('sc-edu').value = 'Grado en Ingeniería del Software · Universitat Politècnica de Catalunya (2015-2019)';
+  $('sc-lang-list').value = 'Español (Nativo), Inglés (C1), Catalán (Nativo)';
+  $('sc-target-role').value = 'Staff Frontend Engineer';
+});
+
+$('scratch-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const payload = {
+    name: $('sc-name').value.trim(),
+    currentRole: $('sc-role').value.trim(),
+    seniority: $('sc-seniority').value,
+    yearsExperience: Number($('sc-years').value) || 1,
+    location: $('sc-location').value.trim(),
+    skills: $('sc-skills').value.trim(),
+    background: $('sc-background').value.trim(),
+    education: $('sc-edu').value.trim(),
+    languages: $('sc-lang-list').value.trim(),
+    targetRole: $('sc-target-role').value.trim(),
+    portfolioUrl: $('sc-portfolio').value.trim(),
+    jobDescription: $('sc-jd').value.trim(),
+    tone: $('sc-tone').value,
+    lang: $('sc-out-lang').value
+  };
+
+  if (!payload.name || !payload.currentRole || payload.background.length < 20) {
+    showUploadError('Completa tu nombre, rol principal y una descripción breve de tu trayectoria o proyectos.');
+    return;
+  }
+
+  state.tone = payload.tone;
+  state.lang = payload.lang;
+  setLoading(
+    true,
+    'Creando tu nuevo perfil de LinkedIn con IA…',
+    'Redactando titular SEO, Acerca de sin clichés, experiencia en formato XYZ y simulación de LinkedIn Recruiter.'
+  );
+
+  try {
+    const res = await fetch('/api/create-profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || 'No se pudo crear el perfil con IA.');
+    activateProfileWorkspace(data, payload.jobDescription);
+  } catch (err) {
+    showUploadError(err instanceof Error ? err.message : 'Error al conectar con el servidor.');
+  } finally {
+    setLoading(false);
+  }
+});
+
+/* Upload CV Dropzone & Samples */
 const dropzone = $('cv-dropzone');
 const fileInput = $('cv-file-input');
 
@@ -643,7 +1211,17 @@ document.querySelectorAll('.sample-btn').forEach((btn) => {
   btn.addEventListener('click', () => submitAnalysis({ sampleId: btn.dataset.sample }));
 });
 
+/* Top Toolbar Toggle Switch & Navigation */
+$('btn-toggle-recruiter').addEventListener('click', () => {
+  setWorkspaceView(state.workspaceView === 'recruiter' ? 'editor' : 'recruiter');
+});
+$('btn-enter-recruiter-cta').addEventListener('click', () => setWorkspaceView('recruiter'));
+$('btn-sidebar-recruiter').addEventListener('click', () => setWorkspaceView('recruiter'));
+$('btn-rec-back-editor').addEventListener('click', () => setWorkspaceView('editor'));
+
 $('btn-new-cv').addEventListener('click', () => {
+  document.body.classList.remove('recruiter-mode');
+  $('brand-wordmark').textContent = 'Simulador LinkedIn 2026';
   $('simulator-view').hidden = true;
   $('workspace-controls').hidden = true;
   $('upload-view').hidden = false;
@@ -662,6 +1240,205 @@ $('btn-theme-toggle').addEventListener('click', () => {
   root.setAttribute('data-theme', next);
 });
 
+/* Recruiter Workspace Interactive Controls */
+$('rec-search-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  state.recruiter.booleanQuery = $('rec-bool-input').value.trim();
+  renderRecruiterView();
+});
+
+$('btn-rec-reset-search').addEventListener('click', () => {
+  if (!state.profile) return;
+  state.recruiter.booleanQuery = state.profile.recruiterIntelligence?.booleanSearchQuery || `"${state.profile.primaryRole}"`;
+  renderRecruiterView();
+});
+
+$('btn-rec-layout-split').addEventListener('click', () => {
+  state.recruiter.layout = 'split';
+  renderRecruiterView();
+});
+$('btn-rec-layout-list').addEventListener('click', () => {
+  state.recruiter.layout = 'list';
+  renderRecruiterView();
+});
+
+$('btn-rec-clear-filters').addEventListener('click', () => {
+  if (!state.profile) return;
+  initRecruiterStateFromProfile(state.profile);
+  renderRecruiterView();
+  showToast('Filtros de LinkedIn Recruiter restablecidos.');
+});
+
+$('rec-title-scope').addEventListener('change', (e) => {
+  state.recruiter.titleScope = e.target.value;
+  renderRecruiterView();
+});
+
+$('rec-min-years').addEventListener('input', (e) => {
+  state.recruiter.minYears = Number(e.target.value) || 0;
+  renderRecruiterView();
+});
+
+$('flt-spot-otw').addEventListener('change', (e) => {
+  state.recruiter.spotOtw = e.target.checked;
+  renderRecruiterView();
+});
+$('flt-spot-metrics').addEventListener('change', (e) => {
+  state.recruiter.spotMetrics = e.target.checked;
+  renderRecruiterView();
+});
+$('flt-spot-authentic').addEventListener('change', (e) => {
+  state.recruiter.spotAuthentic = e.target.checked;
+  renderRecruiterView();
+});
+
+function toggleSetItem(set, val) {
+  if (set.has(val)) set.delete(val);
+  else set.add(val);
+}
+
+$('recruiter-workspace').addEventListener('click', (e) => {
+  const titleBtn = e.target.closest('button[data-flt-title]');
+  if (titleBtn) {
+    toggleSetItem(state.recruiter.selectedTitles, titleBtn.dataset.fltTitle);
+    renderRecruiterView();
+    return;
+  }
+  const locBtn = e.target.closest('button[data-flt-loc]');
+  if (locBtn) {
+    toggleSetItem(state.recruiter.selectedLocations, locBtn.dataset.fltLoc);
+    renderRecruiterView();
+    return;
+  }
+  const skillBtn = e.target.closest('button[data-flt-skill]');
+  if (skillBtn) {
+    toggleSetItem(state.recruiter.selectedSkills, skillBtn.dataset.fltSkill);
+    renderRecruiterView();
+    return;
+  }
+  const langBtn = e.target.closest('button[data-flt-lang]');
+  if (langBtn) {
+    toggleSetItem(state.recruiter.selectedLangs, langBtn.dataset.fltLang);
+    renderRecruiterView();
+    return;
+  }
+  const tabBtn = e.target.closest('button[data-rec-tab]');
+  if (tabBtn) {
+    state.recruiter.activeTab = tabBtn.dataset.recTab;
+    renderRecruiterView();
+    return;
+  }
+  const addSkBtn = e.target.closest('button[data-rec-add-skill]');
+  if (addSkBtn && state.profile) {
+    const sk = addSkBtn.dataset.recAddSkill;
+    if (sk && !state.profile.allSkills.includes(sk)) {
+      state.profile.allSkills.push(sk);
+      renderRecruiterView();
+      showToast(`Aptitud "${sk}" añadida al perfil. Ahora superas este filtro.`, 'success');
+    }
+    return;
+  }
+  const recAction = e.target.closest('button[data-rec-action]');
+  if (recAction) {
+    const act = recAction.dataset.recAction;
+    if (act === 'editor') {
+      setWorkspaceView('editor');
+    } else if (act === 'enable-otw') {
+      state.openToWork = true;
+      renderRecruiterView();
+      showToast('Marco #OpenToWork activado en tu perfil.', 'success');
+    }
+  }
+});
+
+$('rec-stage-select').addEventListener('change', (e) => {
+  state.recruiter.pipelineStage = e.target.value;
+  $('rec-pipeline-status').textContent = `Etapa: ${state.recruiter.pipelineStage}`;
+  showToast(`Candidato movido a: ${state.recruiter.pipelineStage}`);
+});
+
+$('btn-rec-open-inmail').addEventListener('click', () => {
+  state.recruiter.layout = 'split';
+  state.recruiter.activeTab = 'activity';
+  renderRecruiterView();
+  $('rec-full-profile').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
+$('rec-note-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const txt = $('rec-note-input').value.trim();
+  if (!txt) return;
+  const now = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  state.recruiter.notes.unshift({ time: now, text: txt });
+  $('rec-note-input').value = '';
+  renderRecruiterView();
+});
+
+$('btn-rec-recalibrate').addEventListener('click', async () => {
+  if (!state.profile) return;
+  const btn = $('btn-rec-recalibrate');
+  btn.setAttribute('aria-busy', 'true');
+  const orig = btn.textContent;
+  btn.textContent = 'Recalibrando IA…';
+  try {
+    const res = await fetch('/api/recruiter-audit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        profile: state.profile,
+        targetRole: state.profile.primaryRole,
+        jobDescription: state.jobDescription
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || 'No se pudo recalibrar.');
+    if (data.calibratedScreening) {
+      state.calibratedScreening = data.calibratedScreening;
+      renderRecruiterView();
+      showToast('Evaluación calibrada actualizada con IA.', 'success');
+    } else {
+      showToast('El screening calibrado no devolvió señales en este intento.', 'error');
+    }
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'Error al recalibrar.', 'error');
+  } finally {
+    btn.removeAttribute('aria-busy');
+    btn.textContent = orig;
+  }
+});
+
+$('btn-rec-gen-inmail').addEventListener('click', async () => {
+  if (!state.profile) return;
+  const btn = $('btn-rec-gen-inmail');
+  btn.setAttribute('aria-busy', 'true');
+  const orig = btn.textContent;
+  btn.textContent = 'Generando InMail…';
+  try {
+    const res = await fetch('/api/generate-post', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        profile: state.profile,
+        goal: 'Contacto directo de reclutador para entrevista inicial',
+        tone: state.tone,
+        lang: state.lang
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || 'No se pudo generar InMail.');
+    state.recruiter.inmailSubject = data.inmailSubject || state.recruiter.inmailSubject;
+    state.recruiter.inmailBody = data.inmailMessage || state.recruiter.inmailBody;
+    renderRecruiterView();
+    showToast('InMail realista generado con IA.', 'success');
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'Error generando InMail.', 'error');
+  } finally {
+    btn.removeAttribute('aria-busy');
+    btn.textContent = orig;
+  }
+});
+
+/* Editor Actions: Banner, Avatar, Variants, Skills, Re-optimize */
 $('btn-cycle-banner').addEventListener('click', () => {
   state.aiBannerDataUrl = '';
   state.svgBannerIdx = (state.svgBannerIdx + 1) % 4;
@@ -673,7 +1450,7 @@ $('btn-ai-banner').addEventListener('click', async () => {
   const btn = $('btn-ai-banner');
   btn.setAttribute('aria-busy', 'true');
   const originalLabel = btn.textContent;
-  btn.textContent = 'Generando con Nano Banana 2.1…';
+  btn.textContent = 'Generando banner IA…';
   try {
     const res = await fetch('/api/generate-banner', {
       method: 'POST',
@@ -688,10 +1465,9 @@ $('btn-ai-banner').addEventListener('click', async () => {
     if (!res.ok) throw new Error(data.message || 'No se pudo generar el banner.');
     state.aiBannerDataUrl = data.dataUrl;
     renderProfile();
-    announce('Banner profesional generado con Nano Banana 2.1.');
+    showToast('Banner profesional generado con IA.', 'success');
   } catch (err) {
-    announce(err instanceof Error ? err.message : 'Error generando banner.');
-    alert(err instanceof Error ? err.message : 'Error generando banner.');
+    showToast(err instanceof Error ? err.message : 'Error generando banner.', 'error');
   } finally {
     btn.removeAttribute('aria-busy');
     btn.textContent = originalLabel;
@@ -744,6 +1520,7 @@ $('missing-kw-list').addEventListener('click', (e) => {
   if (kw && !state.profile.allSkills.includes(kw)) {
     state.profile.allSkills.push(kw);
     renderProfile();
+    showToast(`Aptitud "${kw}" añadida al perfil.`, 'success');
   }
 });
 
@@ -753,10 +1530,11 @@ $('reopt-form').addEventListener('submit', async (e) => {
   const btn = $('btn-reopt');
   btn.setAttribute('aria-busy', 'true');
   const orig = btn.textContent;
-  btn.textContent = 'Reescribiendo + calibrando…';
+  btn.textContent = 'Reescribiendo con IA…';
   state.tone = $('reopt-tone').value;
   state.lang = $('reopt-lang').value;
   const targetRole = $('reopt-role').value.trim();
+  const customInstruction = $('reopt-instruction').value.trim();
   const jobDescription = $('reopt-jd').value.trim();
   state.jobDescription = jobDescription;
 
@@ -764,7 +1542,14 @@ $('reopt-form').addEventListener('submit', async (e) => {
     const res = await fetch('/api/rewrite-section', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ profile: state.profile, targetRole, jobDescription, tone: state.tone, lang: state.lang })
+      body: JSON.stringify({
+        profile: state.profile,
+        targetRole,
+        customInstruction,
+        jobDescription,
+        tone: state.tone,
+        lang: state.lang
+      })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || 'No se pudo reescribir.');
@@ -778,7 +1563,6 @@ $('reopt-form').addEventListener('submit', async (e) => {
     state.customHeadline = null;
     state.customAbout = null;
 
-    // Re-run calibrated Decisions API screening on updated copy
     const auditRes = await fetch('/api/recruiter-audit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -790,16 +1574,138 @@ $('reopt-form').addEventListener('submit', async (e) => {
     }
 
     renderProfile();
-    announce('Titular, Acerca de y screening calibrado actualizados con Gemini.');
+    showToast('Titular, Acerca de y evaluación calibrada actualizados con IA.', 'success');
   } catch (err) {
-    alert(err instanceof Error ? err.message : 'Error al reescribir con Gemini.');
+    showToast(err instanceof Error ? err.message : 'Error al reescribir con IA.', 'error');
   } finally {
     btn.removeAttribute('aria-busy');
     btn.textContent = orig;
   }
 });
 
-/* Modals */
+/* AI Experience Modal (Add or Enhance existing experience) */
+const dlgAiExp = $('dialog-ai-exp');
+function openAiExpModal(index = -1) {
+  $('ai-exp-index').value = String(index);
+  if (index >= 0 && state.profile?.experience?.[index]) {
+    const exp = state.profile.experience[index];
+    $('dexp-title').textContent = 'Mejorar experiencia con IA';
+    $('ai-exp-role').value = exp.standardizedRole || exp.role || '';
+    $('ai-exp-company').value = exp.company || '';
+    $('ai-exp-dates').value = exp.dates || '';
+    $('ai-exp-location').value = exp.location || '';
+    $('ai-exp-notes').value = (exp.bullets || []).map((b) => `- ${b.optimized || b.original}`).join('\n');
+  } else {
+    $('dexp-title').textContent = 'Añadir nueva experiencia con IA';
+    $('ai-exp-role').value = '';
+    $('ai-exp-company').value = '';
+    $('ai-exp-dates').value = '';
+    $('ai-exp-location').value = state.profile?.location || '';
+    $('ai-exp-notes').value = '';
+  }
+  dlgAiExp.showModal();
+}
+
+$('btn-add-exp-ai').addEventListener('click', () => openAiExpModal(-1));
+$('exp-list').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-enhance-exp]');
+  if (!btn) return;
+  openAiExpModal(Number(btn.dataset.enhanceExp));
+});
+$('btn-close-ai-exp').addEventListener('click', () => dlgAiExp.close());
+$('btn-cancel-ai-exp').addEventListener('click', () => dlgAiExp.close());
+
+$('ai-exp-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!state.profile) return;
+  const btn = $('btn-submit-ai-exp');
+  btn.setAttribute('aria-busy', 'true');
+  const orig = btn.textContent;
+  btn.textContent = 'Optimizando con IA…';
+
+  const idx = Number($('ai-exp-index').value);
+  try {
+    const res = await fetch('/api/enhance-experience', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        role: $('ai-exp-role').value.trim(),
+        company: $('ai-exp-company').value.trim(),
+        dates: $('ai-exp-dates').value.trim(),
+        location: $('ai-exp-location').value.trim(),
+        rawNotes: $('ai-exp-notes').value.trim(),
+        targetRole: state.profile.primaryRole,
+        tone: state.tone,
+        lang: state.lang
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || 'No se pudo optimizar la experiencia.');
+
+    if (idx >= 0 && idx < state.profile.experience.length) {
+      state.profile.experience[idx] = data.experience;
+    } else {
+      state.profile.experience.unshift(data.experience);
+    }
+    for (const sk of data.experience.linkedSkills || []) {
+      if (sk && !state.profile.allSkills.includes(sk)) {
+        state.profile.allSkills.push(sk);
+      }
+    }
+    dlgAiExp.close();
+    renderProfile();
+    showToast('Experiencia optimizada con fórmula XYZ y aptitudes vinculadas.', 'success');
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'Error optimizando experiencia.', 'error');
+  } finally {
+    btn.removeAttribute('aria-busy');
+    btn.textContent = orig;
+  }
+});
+
+/* AI Launch Post & InMail Modal */
+const dlgAiPost = $('dialog-ai-post');
+$('btn-open-post-ai').addEventListener('click', () => {
+  if (!state.profile) return;
+  dlgAiPost.showModal();
+});
+$('btn-run-post-ai').addEventListener('click', async () => {
+  if (!state.profile) return;
+  const btn = $('btn-run-post-ai');
+  btn.setAttribute('aria-busy', 'true');
+  const orig = btn.textContent;
+  btn.textContent = 'Redactando con IA…';
+  try {
+    const res = await fetch('/api/generate-post', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        profile: state.profile,
+        goal: $('ai-post-goal').value.trim(),
+        tone: state.tone,
+        lang: state.lang
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || 'No se pudo generar la publicación.');
+    const fullPost = `${data.hook}\n\n${data.body}\n\n${(data.hashtags || []).join(' ')}`;
+    $('ai-post-text').textContent = fullPost;
+    $('ai-post-inmail-subj').textContent = `Asunto: ${data.inmailSubject || ''}`;
+    $('ai-post-inmail-body').textContent = data.inmailMessage || '';
+    $('ai-post-output').hidden = false;
+
+    state.recruiter.inmailSubject = data.inmailSubject || state.recruiter.inmailSubject;
+    state.recruiter.inmailBody = data.inmailMessage || state.recruiter.inmailBody;
+    showToast('Publicación e InMail generados con IA.', 'success');
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'Error generando contenido.', 'error');
+  } finally {
+    btn.removeAttribute('aria-busy');
+    btn.textContent = orig;
+  }
+});
+
+/* Header, About & Export Modals */
 const dlgHeader = $('dialog-header');
 function openHeaderModal() {
   if (!state.profile) return;
@@ -871,5 +1777,3 @@ $('action-list').addEventListener('click', (e) => {
   else if (target === 'skills') $('new-skill-input').focus();
   else if (target === 'exp') $('h-exp').scrollIntoView({ behavior: 'smooth' });
 });
-
-checkHealth();

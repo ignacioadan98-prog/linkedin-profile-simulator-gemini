@@ -394,3 +394,53 @@ export const REWRITE_SECTION_JSON_SCHEMA = {
     recruiterOutreachNote: { type: 'string' }
   }
 } as const;
+
+export const ENHANCE_EXPERIENCE_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['role', 'standardizedRole', 'company', 'dates', 'location', 'linkedSkills', 'bullets'],
+  properties: {
+    role: { type: 'string', description: 'Título original indicado.' },
+    standardizedRole: { type: 'string', description: 'Título estándar más buscado en filtros de LinkedIn Recruiter.' },
+    company: { type: 'string' },
+    dates: { type: 'string' },
+    location: { type: 'string' },
+    linkedSkills: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '3 a 5 competencias Skills-First vinculadas a este puesto.'
+    },
+    bullets: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['original', 'optimized', 'hasMetric', 'improved', 'metricSuggestion'],
+        properties: {
+          original: { type: 'string' },
+          optimized: { type: 'string', description: 'Logro reescrito con fórmula XYZ y verbo de acción fuerte sin inventar cifras.' },
+          hasMetric: { type: 'boolean' },
+          improved: { type: 'boolean' },
+          metricSuggestion: { type: 'string' }
+        }
+      }
+    }
+  }
+} as const;
+
+export const LAUNCH_POST_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['hook', 'body', 'hashtags', 'inmailSubject', 'inmailMessage'],
+  properties: {
+    hook: { type: 'string', description: 'Gancho de 1-2 líneas auténtico y sin clichés para captar atención en el feed.' },
+    body: { type: 'string', description: 'Cuerpo de la publicación de LinkedIn (120-220 palabras, tono humano, evidencia concreta y CTA).' },
+    hashtags: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '3 a 5 hashtags relevantes sin spam.'
+    },
+    inmailSubject: { type: 'string', description: 'Asunto conciso (≤65 caracteres) para un mensaje InMail de reclutador.' },
+    inmailMessage: { type: 'string', description: 'Mensaje InMail realista que un reclutador enviaría a este candidato destacando su encaje real.' }
+  }
+} as const;

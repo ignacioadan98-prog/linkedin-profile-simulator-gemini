@@ -1,10 +1,13 @@
 import { GoogleGenAI } from '@google/genai';
 import {
+  ENHANCE_EXPERIENCE_JSON_SCHEMA,
+  LAUNCH_POST_JSON_SCHEMA,
   LINKEDIN_PROFILE_JSON_SCHEMA,
   REWRITE_SECTION_JSON_SCHEMA,
   type CalibratedScreening,
   type CalibratedSignal,
   type CareerTone,
+  type ExperienceItem,
   type LinkedInProfileSimulation,
   type OutputLang
 } from './schema.js';
@@ -18,7 +21,59 @@ function getClient(apiVersion?: 'v1' | 'v1beta'): GoogleGenAI {
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY_MISSING');
   }
-  return apiVersion ? new GoogleGenAI({ apiKey, apiVersion }) : new GoogleGenAI({ apiKey });
+  const httpOptions = {
+    headers: {
+      'User-Agent': 'aistudio-build'
+    }
+  };
+  return apiVersion
+    ? new GoogleGenAI({ apiKey, apiVersion, httpOptions })
+    : new GoogleGenAI({ apiKey, httpOptions });
+}
+
+async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      const status = (err as { status?: number })?.status;
+      const msg = err instanceof Error ? err.message : '';
+      const isTransient = status === 503 || status === 500 || msg.includes('UNAVAILABLE') || msg.includes('ECONNRESET');
+      if (!isTransient || attempt === maxAttempts) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
+    }
+  }
+  throw lastError;
+}
+
+function extractInteractionJson<T>(interaction: {
+  output_text?: string | null;
+  steps?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
+}): T {
+  let raw = interaction.output_text?.trim() || '';
+  if (!raw && Array.isArray(interaction.steps)) {
+    const parts: string[] = [];
+    for (const step of interaction.steps) {
+      if (step.type === 'model_output' && Array.isArray(step.content)) {
+        for (const item of step.content) {
+          if (item.type === 'text' && item.text) {
+            parts.push(item.text);
+          }
+        }
+      }
+    }
+    raw = parts.join('').trim();
+  }
+  if (!raw) {
+    throw new Error('Gemini no devolvió contenido estructurado.');
+  }
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
+  const jsonText = fenced ? fenced[1].trim() : raw;
+  return JSON.parse(jsonText) as T;
 }
 
 export interface AnalyzeCvOptions {
@@ -31,13 +86,36 @@ export interface AnalyzeCvOptions {
   lang: OutputLang;
 }
 
+export interface CreateProfileOptions {
+  name: string;
+  currentRole: string;
+  seniority: string;
+  location: string;
+  yearsExperience: number;
+  skills: string;
+  background: string;
+  education?: string;
+  languages?: string;
+  portfolioUrl?: string;
+  targetRole?: string;
+  jobDescription?: string;
+  tone: CareerTone;
+  lang: OutputLang;
+}
+
+const TONE_DESCRIPTIONS: Record<CareerTone, string> = {
+  modern: 'Profesional cercano, claro, humano y orientado a evidencia real.',
+  executive: 'Ejecutivo, estratégico, enfocado en alcance de negocio, liderazgo y ROI.',
+  technical: 'Especialista técnico, preciso en arquitectura, stack, sistemas y profundidad.'
+};
+
 const SYSTEM_INSTRUCTION_PROFILE = `Eres un especialista senior en Talent Sourcing, LinkedIn Recruiter / Hiring Assistant (2026) y marca personal basada en evidencia.
-Tu misión es leer el CV de una persona (PDF nativo/escaneado, imagen o texto) y transformar su trayectoria en un perfil de LinkedIn optimizado según las TENDENCIAS REALES que usan hoy los reclutadores para encontrar candidatos:
+Tu misión es construir o transformar la trayectoria de una persona en un perfil de LinkedIn optimizado según las TENDENCIAS REALES que usan hoy los reclutadores para encontrar candidatos:
 
 1. SKILLS-FIRST HIRING Y SKILLS GRAPH: Los reclutadores filtran por competencias específicas vinculadas a cada experiencia (no solo listadas al final). Vincula 3-5 aptitudes concretas por puesto y destaca las Top 5 en Acerca de.
 2. BÚSQUEDA BOOLEANA Y TÍTULOS ESTÁNDAR: Los recruiters buscan con cadenas booleanas y filtros de título estándar. Genera la consulta booleana real para su rol objetivo, evalúa qué términos hacen match y sugiere el título estándar (standardizedRole) si el CV tiene nombres internos poco buscables.
 3. LINKEDIN HIRING ASSISTANT (MATCH SEMÁNTICO): Optimiza titular (≤220 caracteres, primeros 70 visibles en móvil y tarjetas de búsqueda) y Acerca de (<240 caracteres antes de "...ver más") con lenguaje claro, contexto de dominio y escala real. Si el usuario provee una vacante (Job Description), alinea vocabulario y analiza brechas reales sin mentir.
-4. ANTI-CLICHÉ IA Y PROOF OF WORK: En 2026 los recruiters descartan perfiles llenos de clichés genéricos de IA ("apasionado por la innovación", "orientado a resultados", "proactivo", "aprovechando tecnologías de vanguardia"). Escribe en tono humano, concreto y verificable; detecta frases pasivas o genéricas del CV en aiClicheAlerts y propón Proof of Work tangible en Destacado.
+4. ANTI-CLICHÉ IA Y PROOF OF WORK: En 2026 los recruiters descartan perfiles llenos de clichés genéricos de IA ("apasionado por la innovación", "orientado a resultados", "proactivo", "aprovechando tecnologías de vanguardia"). Escribe en tono humano, concreto y verificable; detecta frases pasivas o genéricas en aiClicheAlerts y propón Proof of Work tangible en Destacado.
 5. FIDELIDAD HONESTA: NUNCA inventes empresas, fechas, títulos, certificaciones ni métricas falsas. Si un logro carece de cifras, mejora su verbo de acción (Lideré, Diseñé, Optimicé, Impulsé), marca hasMetric=false y da una sugerencia concreta en metricSuggestion.
 6. AUDITORÍA DE 6 CRITERIOS (suma de máximos = 100):
    - Titular & SEO Booleano (max 20)
@@ -51,16 +129,10 @@ Tu misión es leer el CV de una persona (PDF nativo/escaneado, imagen o texto) y
 export async function analyzeCvWithGemini(options: AnalyzeCvOptions): Promise<LinkedInProfileSimulation> {
   const ai = getClient();
 
-  const toneDescriptions: Record<CareerTone, string> = {
-    modern: 'Profesional cercano, claro, humano y orientado a evidencia real.',
-    executive: 'Ejecutivo, estratégico, enfocado en alcance de negocio, liderazgo y ROI.',
-    technical: 'Especialista técnico, preciso en arquitectura, stack, sistemas y profundidad.'
-  };
-
   const promptParts = [
     `Analiza este CV y genera la simulación completa de perfil de LinkedIn alineada a tendencias de reclutadores 2026.`,
     `Idioma de salida: ${options.lang === 'en' ? 'English (en)' : 'Español (es)'}.`,
-    `Tono deseado: ${toneDescriptions[options.tone]}`,
+    `Tono deseado: ${TONE_DESCRIPTIONS[options.tone]}`,
     options.targetRole?.trim()
       ? `Rol objetivo indicado por la persona: "${options.targetRole.trim()}".`
       : `Detecta automáticamente el rol objetivo más competitivo y buscado según su trayectoria.`,
@@ -95,29 +167,66 @@ export async function analyzeCvWithGemini(options: AnalyzeCvOptions): Promise<Li
     throw new Error('No se proporcionó archivo ni texto de CV para analizar.');
   }
 
-  const interaction = await ai.interactions.create({
-    model: ANALYSIS_MODEL,
-    system_instruction: SYSTEM_INSTRUCTION_PROFILE,
-    input: inputBlocks as never,
-    store: false,
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: LINKEDIN_PROFILE_JSON_SCHEMA as unknown as Record<string, unknown>
-    }
-  });
+  const interaction = await withRetry(() =>
+    ai.interactions.create({
+      model: ANALYSIS_MODEL,
+      system_instruction: SYSTEM_INSTRUCTION_PROFILE,
+      input: inputBlocks as never,
+      store: false,
+      response_format: LINKEDIN_PROFILE_JSON_SCHEMA as unknown as Record<string, unknown>
+    })
+  );
 
-  const rawJson = interaction.output_text;
-  if (!rawJson) {
-    throw new Error('Gemini no devolvió contenido estructurado para el CV.');
-  }
+  return extractInteractionJson<LinkedInProfileSimulation>(interaction as never);
+}
 
-  return JSON.parse(rawJson) as LinkedInProfileSimulation;
+/**
+ * Create a brand-new LinkedIn profile from scratch using guided user inputs + Gemini 4 Hydrogen.
+ */
+export async function createProfileFromScratchWithGemini(
+  options: CreateProfileOptions
+): Promise<LinkedInProfileSimulation> {
+  const ai = getClient();
+
+  const userBrief = [
+    `TAREA: Crea desde cero un perfil completo de LinkedIn 2026 de alto impacto para esta persona, basado ÚNICAMENTE en la información real que proporciona (no inventes empresas, fechas ni métricas falsas; si faltan métricas, marca hasMetric=false y sugiere qué dato real puede agregar).`,
+    `Idioma de salida: ${options.lang === 'en' ? 'English (en)' : 'Español (es)'}.`,
+    `Tono deseado: ${TONE_DESCRIPTIONS[options.tone]}`,
+    `--- DATOS DE LA PERSONA ---`,
+    `Nombre completo: ${options.name}`,
+    `Rol actual / principal: ${options.currentRole}`,
+    `Rol objetivo: ${options.targetRole?.trim() || options.currentRole}`,
+    `Nivel / etapa profesional: ${options.seniority}`,
+    `Años de experiencia: ${options.yearsExperience}`,
+    `Ubicación y modalidad: ${options.location || 'Por definir'}`,
+    options.portfolioUrl?.trim() ? `Portafolio / Web: ${options.portfolioUrl.trim()}` : '',
+    `Habilidades clave: ${options.skills}`,
+    `Trayectoria, proyectos y logros:\n${options.background}`,
+    options.education?.trim() ? `Educación / Certificaciones: ${options.education.trim()}` : '',
+    options.languages?.trim() ? `Idiomas: ${options.languages.trim()}` : '',
+    options.jobDescription?.trim()
+      ? `VACANTE OBJETIVO (Job Description) para alinear keywords y evaluar encaje real:\n${options.jobDescription.trim().slice(0, 3500)}`
+      : ''
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const interaction = await withRetry(() =>
+    ai.interactions.create({
+      model: ANALYSIS_MODEL,
+      system_instruction: SYSTEM_INSTRUCTION_PROFILE,
+      input: userBrief,
+      store: false,
+      response_format: LINKEDIN_PROFILE_JSON_SCHEMA as unknown as Record<string, unknown>
+    })
+  );
+
+  return extractInteractionJson<LinkedInProfileSimulation>(interaction as never);
 }
 
 /**
  * Calibrated Recruiter Screening using Gemini Decisions API (gemini-decision-1, v1beta).
- * Evaluates 6 real 2026 recruiter screening questions in one fast pass with calibrated probabilities.
+ * Evaluates 5 real 2026 recruiter screening questions in one fast pass with calibrated probabilities.
  */
 export async function evaluateRecruiterDecisions(params: {
   profile: LinkedInProfileSimulation;
@@ -242,7 +351,7 @@ export async function evaluateRecruiterDecisions(params: {
       signals
     };
   } catch (err) {
-    console.warn('[gemini-decision-1 fallback]', err instanceof Error ? err.message : err);
+    console.warn('[gemini-decision-1 unavailable]', err instanceof Error ? err.message : err);
     return null;
   }
 }
@@ -251,18 +360,13 @@ export interface RewriteSectionOptions {
   profile: LinkedInProfileSimulation;
   targetRole?: string;
   jobDescription?: string;
+  customInstruction?: string;
   tone: CareerTone;
   lang: OutputLang;
 }
 
 export async function rewriteProfileCopyWithGemini(options: RewriteSectionOptions) {
   const ai = getClient();
-
-  const toneDescriptions: Record<CareerTone, string> = {
-    modern: 'Profesional cercano, claro, humano y sin clichés de IA',
-    executive: 'Ejecutivo, estratégico y orientado a impacto de negocio',
-    technical: 'Especialista técnico con foco en arquitectura, stack y profundidad'
-  };
 
   const compactContext = {
     name: options.profile.name,
@@ -277,37 +381,117 @@ export async function rewriteProfileCopyWithGemini(options: RewriteSectionOption
     }))
   };
 
-  const interaction = await ai.interactions.create({
-    model: ANALYSIS_MODEL,
-    system_instruction:
-      'Reescribe las 3 variantes de Titular (máx. 220 caracteres, primeros 70 con rol y especialidad), la sección Acerca de (primera persona auténtica, cero clichés IA, gancho <240 chars + logros con • + CTA), los roles objetivo y una nota breve de contacto a recruiters (≤295 chars). Nunca inventes métricas ni experiencia.',
-    input: [
-      `Idioma: ${options.lang === 'en' ? 'English' : 'Español'}.`,
-      `Tono: ${toneDescriptions[options.tone]}.`,
-      `Rol objetivo: ${compactContext.primaryRole}.`,
-      options.jobDescription?.trim() ? `Vacante objetivo:\n${options.jobDescription.trim().slice(0, 2200)}` : '',
-      `Datos del perfil:\n${JSON.stringify(compactContext)}`
-    ]
-      .filter(Boolean)
-      .join('\n\n'),
-    store: false,
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: REWRITE_SECTION_JSON_SCHEMA as unknown as Record<string, unknown>
-    }
-  });
+  const interaction = await withRetry(() =>
+    ai.interactions.create({
+      model: ANALYSIS_MODEL,
+      system_instruction:
+        'Reescribe las 3 variantes de Titular (máx. 220 caracteres, primeros 70 con rol y especialidad), la sección Acerca de (primera persona auténtica, cero clichés IA, gancho <240 chars + logros con • + CTA), los roles objetivo y una nota breve de contacto a recruiters (≤295 chars). Nunca inventes métricas ni experiencia.',
+      input: [
+        `Idioma: ${options.lang === 'en' ? 'English' : 'Español'}.`,
+        `Tono: ${TONE_DESCRIPTIONS[options.tone]}`,
+        `Rol objetivo: ${compactContext.primaryRole}.`,
+        options.customInstruction?.trim() ? `Instrucción adicional del usuario: ${options.customInstruction.trim().slice(0, 400)}` : '',
+        options.jobDescription?.trim() ? `Vacante objetivo:\n${options.jobDescription.trim().slice(0, 2200)}` : '',
+        `Datos del perfil:\n${JSON.stringify(compactContext)}`
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+      store: false,
+      response_format: REWRITE_SECTION_JSON_SCHEMA as unknown as Record<string, unknown>
+    })
+  );
 
-  if (!interaction.output_text) {
-    throw new Error('Gemini no devolvió texto reescrito.');
-  }
-
-  return JSON.parse(interaction.output_text) as {
+  return extractInteractionJson<{
     headlineVariants: LinkedInProfileSimulation['headlineVariants'];
     optimizedAbout: string;
     openToRoles: string[];
     recruiterOutreachNote: string;
+  }>(interaction as never);
+}
+
+export interface EnhanceExperienceOptions {
+  role: string;
+  company: string;
+  dates: string;
+  location: string;
+  rawNotes: string;
+  targetRole?: string;
+  tone: CareerTone;
+  lang: OutputLang;
+}
+
+export async function enhanceExperienceWithGemini(options: EnhanceExperienceOptions): Promise<ExperienceItem> {
+  const ai = getClient();
+
+  const interaction = await withRetry(() =>
+    ai.interactions.create({
+      model: ANALYSIS_MODEL,
+      system_instruction:
+        'Transforma notas o viñetas de una experiencia laboral en una entrada optimizada para LinkedIn 2026: estandariza el título del puesto para filtros de LinkedIn Recruiter, vincula 3-5 aptitudes Skills-First, y redacta 3-5 logros concretos con fórmula XYZ y verbos de acción. NUNCA inventes métricas ni cifras; si falta un número real, marca hasMetric=false y escribe una metricSuggestion específica.',
+      input: [
+        `Idioma: ${options.lang === 'en' ? 'English' : 'Español'}.`,
+        `Tono: ${TONE_DESCRIPTIONS[options.tone]}`,
+        options.targetRole?.trim() ? `Rol objetivo general: ${options.targetRole.trim()}` : '',
+        `Puesto: ${options.role}`,
+        `Empresa: ${options.company}`,
+        `Fechas: ${options.dates}`,
+        `Ubicación: ${options.location}`,
+        `Notas / logros actuales:\n${options.rawNotes}`
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+      store: false,
+      response_format: ENHANCE_EXPERIENCE_JSON_SCHEMA as unknown as Record<string, unknown>
+    })
+  );
+
+  return extractInteractionJson<ExperienceItem>(interaction as never);
+}
+
+export async function generateLaunchPostAndInmailWithGemini(params: {
+  profile: LinkedInProfileSimulation;
+  goal?: string;
+  tone: CareerTone;
+  lang: OutputLang;
+}) {
+  const ai = getClient();
+  const p = params.profile;
+
+  const summary = {
+    name: p.name,
+    primaryRole: p.primaryRole,
+    headline: p.headlineVariants?.seoImpact || p.originalHeadline,
+    yearsExperience: p.yearsExperience,
+    topSkills: (p.top5Skills?.length ? p.top5Skills : p.allSkills).slice(0, 6),
+    recentRole: p.experience?.[0]
+      ? `${p.experience[0].standardizedRole || p.experience[0].role} en ${p.experience[0].company}`
+      : p.primaryRole,
+    topHighlights: (p.experience?.[0]?.bullets || []).slice(0, 3).map((b) => b.optimized)
   };
+
+  const interaction = await withRetry(() =>
+    ai.interactions.create({
+      model: ANALYSIS_MODEL,
+      system_instruction:
+        'Redacta: 1) Una publicación auténtica de LinkedIn (cero clichés IA, voz humana y específica) para activar el nuevo perfil del candidato, y 2) Un ejemplo realista de mensaje InMail que un reclutador en LinkedIn Recruiter enviaría a este candidato al encontrarlo en búsqueda.',
+      input: [
+        `Idioma: ${params.lang === 'en' ? 'English' : 'Español'}.`,
+        `Tono: ${TONE_DESCRIPTIONS[params.tone]}`,
+        params.goal?.trim() ? `Objetivo de la publicación: ${params.goal.trim().slice(0, 300)}` : 'Objetivo: Presentar perfil renovado y abrir conversaciones profesionales.',
+        `Datos del perfil:\n${JSON.stringify(summary)}`
+      ].join('\n\n'),
+      store: false,
+      response_format: LAUNCH_POST_JSON_SCHEMA as unknown as Record<string, unknown>
+    })
+  );
+
+  return extractInteractionJson<{
+    hook: string;
+    body: string;
+    hashtags: string[];
+    inmailSubject: string;
+    inmailMessage: string;
+  }>(interaction as never);
 }
 
 export async function generateBannerWithGemini(params: {
@@ -329,21 +513,39 @@ export async function generateBannerWithGemini(params: {
     model: BANNER_MODEL,
     input: prompt,
     store: false,
-    response_format: {
-      type: 'image',
-      aspect_ratio: '16:9',
-      image_size: '1K'
+    response_modalities: ['image', 'text'],
+    generation_config: {
+      image_config: {
+        aspect_ratio: '16:9',
+        image_size: '1K'
+      }
     }
   });
 
-  const img = interaction.output_image;
-  if (!img || !img.data) {
+  let imgData = interaction.output_image?.data;
+  let mimeType = interaction.output_image?.mime_type || 'image/png';
+
+  if (!imgData && Array.isArray(interaction.steps)) {
+    for (const step of interaction.steps) {
+      if (step.type === 'model_output' && Array.isArray(step.content)) {
+        const imgContent = step.content.find((c: { type?: string }) => c.type === 'image') as
+          | { data?: string; mime_type?: string }
+          | undefined;
+        if (imgContent?.data) {
+          imgData = imgContent.data;
+          mimeType = imgContent.mime_type || 'image/png';
+          break;
+        }
+      }
+    }
+  }
+
+  if (!imgData) {
     throw new Error('Nano Banana 2.1 no devolvió ninguna imagen de banner.');
   }
 
-  const mimeType = img.mime_type || 'image/png';
   return {
     mimeType,
-    dataUrl: `data:${mimeType};base64,${img.data}`
+    dataUrl: `data:${mimeType};base64,${imgData}`
   };
 }
