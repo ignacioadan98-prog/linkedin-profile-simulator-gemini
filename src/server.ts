@@ -189,7 +189,16 @@ app.post('/api/analyze-cv', upload.single('cv'), async (req: Request, res: Respo
       const ext = path.extname(req.file.originalname).toLowerCase();
       const rawMime = req.file.mimetype;
 
-      if (ext === '.pdf' || rawMime === 'application/pdf') {
+      const sig = req.file.buffer.subarray(0, 4);
+      const isLegacyDoc = ext === '.doc' || (sig.length === 4 && sig[0] === 0xd0 && sig[1] === 0xcf && sig[2] === 0x11 && sig[3] === 0xe0);
+
+      if (isLegacyDoc) {
+        res.status(400).json({
+          error: 'LEGACY_DOC',
+          message: 'Este archivo es Word antiguo (.doc). Guárdalo como PDF o Word moderno (.docx) para leerlo sin letras alteradas.'
+        });
+        return;
+      } else if (ext === '.pdf' || rawMime === 'application/pdf') {
         fileBuffer = req.file.buffer;
         mimeType = 'application/pdf';
       } else if (['.png', '.jpg', '.jpeg', '.webp'].includes(ext) || rawMime.startsWith('image/')) {
@@ -200,7 +209,29 @@ app.post('/api/analyze-cv', upload.single('cv'), async (req: Request, res: Respo
       } else if (ext === '.docx' || rawMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
         cvText = extractTextFromDocx(req.file.buffer);
       } else if (['.txt', '.md', '.rtf', '.json'].includes(ext) || rawMime.startsWith('text/')) {
-        cvText = req.file.buffer.toString('utf8');
+        let decoded: string;
+        if (sig.length >= 2 && sig[0] === 0xff && sig[1] === 0xfe) {
+          decoded = new TextDecoder('utf-16le').decode(req.file.buffer);
+        } else if (sig.length >= 2 && sig[0] === 0xfe && sig[1] === 0xff) {
+          decoded = new TextDecoder('utf-16be').decode(req.file.buffer);
+        } else {
+          try {
+            decoded = new TextDecoder('utf-8', { fatal: true }).decode(req.file.buffer);
+          } catch {
+            decoded = new TextDecoder('windows-1252').decode(req.file.buffer);
+          }
+        }
+        cvText =
+          ext === '.rtf'
+            ? decoded
+                .replace(/\\'([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+                .replace(/\\u(-?\d+)\??/g, (_, n) => String.fromCharCode(Number(n) < 0 ? Number(n) + 65536 : Number(n)))
+                .replace(/\\par[d]?|\\line/g, '\n')
+                .replace(/\{\\(?:fonttbl|colortbl|stylesheet|info|pict|object)[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g, '')
+                .replace(/\\[a-z]+-?\d* ?/gi, '')
+                .replace(/[{}]/g, '')
+                .trim()
+            : decoded;
       } else {
         res.status(400).json({
           error: 'UNSUPPORTED_FORMAT',
