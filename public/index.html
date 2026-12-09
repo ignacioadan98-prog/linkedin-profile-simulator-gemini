@@ -52,7 +52,7 @@
     </div>
   </header>
 
-  <main id="main-content" class="container">
+  <main id="main-content" class="container" tabindex="-1">
     <!-- ==================== VIEW 1: START / CREATE WITH AI ==================== -->
     <section id="upload-view" class="upload-shell">
       <div class="hero-copy">
@@ -64,10 +64,10 @@
       <div class="card card-pad start-card">
         <!-- Segmented Tab Switch: Upload CV vs Create from Scratch with AI -->
         <div class="start-tabs" role="tablist" aria-label="Modo de creación de perfil">
-          <button type="button" id="tab-cv" class="start-tab" role="tab" aria-selected="true" aria-controls="panel-cv">
+          <button type="button" id="tab-cv" class="start-tab" role="tab" aria-selected="true" aria-controls="panel-cv" tabindex="0">
             Subir o pegar CV
           </button>
-          <button type="button" id="tab-scratch" class="start-tab" role="tab" aria-selected="false" aria-controls="panel-scratch">
+          <button type="button" id="tab-scratch" class="start-tab" role="tab" aria-selected="false" aria-controls="panel-scratch" tabindex="-1">
             Crear perfil desde cero con IA
           </button>
         </div>
@@ -81,7 +81,7 @@
             </div>
             <p class="dropzone-title">Arrastra tu CV aquí o selecciónalo</p>
             <p id="upload-hint" class="dropzone-hint">Admite <strong>PDF</strong> (incluso escaneados), <strong>DOCX</strong>, <strong>imagen (PNG/JPG)</strong>, <strong>TXT</strong> o <strong>Markdown</strong> (máx. 15 MB)</p>
-            <div style="margin-top:0.95rem;">
+            <div class="dropzone-cta">
               <label for="cv-file-input" class="btn btn-primary">Seleccionar archivo de CV</label>
             </div>
           </div>
@@ -131,7 +131,7 @@
                 <label for="cv-raw-textarea">Contenido del CV</label>
                 <textarea id="cv-raw-textarea" rows="6" class="field-input" placeholder="Pega aquí tu CV completo en español o inglés..."></textarea>
               </div>
-              <div style="display:flex;justify-content:flex-end;">
+              <div class="row-end">
                 <button type="submit" class="btn btn-primary">Analizar y crear perfil con IA</button>
               </div>
             </form>
@@ -260,12 +260,12 @@
         </div>
 
         <div id="loading-box" class="loading-box" hidden>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
-            <strong id="loading-title" style="font-size:0.86rem;">Creando perfil de LinkedIn con IA…</strong>
+          <div class="row-between">
+            <strong id="loading-title" class="loading-title">Creando perfil de LinkedIn con IA…</strong>
             <span class="meta-subtle">Análisis + Screening Calibrado</span>
           </div>
           <progress aria-label="Progreso de generación con IA"></progress>
-          <p id="loading-detail" style="font-size:0.78rem;color:var(--muted);">Estructurando experiencia, variantes de titular, búsqueda booleana y vista LinkedIn Recruiter.</p>
+          <p id="loading-detail" class="text-muted-sm">Estructurando experiencia, variantes de titular, búsqueda booleana y vista LinkedIn Recruiter.</p>
         </div>
 
         <div id="upload-error" class="alert-box tint-error" role="alert" hidden></div>
@@ -277,11 +277,11 @@
       <!-- ========== MODE A: CANDIDATE PROFILE EDITOR ========== -->
       <div id="editor-workspace">
         <div class="card workspace-bar">
-          <div style="min-width:0;">
-            <p id="source-title" style="font-size:0.88rem;font-weight:700;"></p>
-            <p id="source-sub" style="font-size:0.78rem;color:var(--muted);"></p>
+          <div class="min-w-0">
+            <p id="source-title" class="source-title"></p>
+            <p id="source-sub" class="text-muted-sm"></p>
           </div>
-          <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
+          <div class="row-wrap-center">
             <button type="button" id="btn-open-post-ai" class="btn btn-secondary btn-sm">Publicación e InMail IA</button>
             <button type="button" id="btn-enter-recruiter-cta" class="btn btn-outline-brand btn-sm">Ver como LinkedIn Recruiter</button>
           </div>
@@ -293,7 +293,7 @@
             <!-- 1. Hero Profile Card -->
             <article class="card">
               <div class="banner-wrap">
-                <div id="banner-visual" style="width:100%;height:100%;"></div>
+                <div id="banner-visual" class="banner-visual"></div>
                 <div class="banner-controls">
                   <button type="button" id="btn-ai-banner" class="banner-btn">Generar banner IA</button>
                   <button type="button" id="btn-cycle-banner" class="banner-btn">Cambiar fondo SVG</button>
@@ -305,7 +305,7 @@
                   <div class="avatar-holder">
                     <div id="avatar-circle" class="avatar-circle">
                       <span id="avatar-initials">US</span>
-                      <img id="avatar-img" src="" alt="Foto de perfil profesional" referrerPolicy="no-referrer" hidden>
+                      <img id="avatar-img" src="" alt="Foto de perfil profesional" width="136" height="136" referrerpolicy="no-referrer" hidden>
                     </div>
                     <span id="otw-tag" class="otw-tag" hidden>#OPENTOWORK</span>
                     <label for="avatar-file-input" class="avatar-upload-btn" aria-label="Subir foto de perfil">
@@ -314,14 +314,14 @@
                     <input id="avatar-file-input" type="file" accept="image/*" class="visually-hidden">
                   </div>
 
-                  <div style="display:flex;flex-wrap:wrap;gap:0.45rem;">
+                  <div class="row-wrap-tight">
                     <button type="button" id="btn-toggle-otw" aria-pressed="false" class="btn btn-secondary btn-sm">Marco #OpenToWork</button>
                     <button type="button" id="btn-edit-header" class="btn btn-secondary btn-sm">Editar cabecera</button>
                   </div>
                 </div>
 
                 <div class="identity-grid">
-                  <div style="min-width:0;">
+                  <div class="min-w-0">
                     <div class="name-row">
                       <h1 id="profile-name"></h1>
                       <span class="verified-text">Perfil verificado</span>
@@ -339,7 +339,7 @@
                     </div>
 
                     <div id="variant-bar" class="variant-bar">
-                      <span style="font-size:0.75rem;color:var(--muted);">Variantes IA:</span>
+                      <span class="variant-label">Variantes IA:</span>
                       <button type="button" class="variant-btn" data-variant="seoImpact" aria-pressed="true">SEO + Impacto</button>
                       <button type="button" class="variant-btn" data-variant="specialist" aria-pressed="false">Especialista</button>
                       <button type="button" class="variant-btn" data-variant="executive" aria-pressed="false">Ejecutivo</button>
@@ -355,7 +355,7 @@
                         <a id="portfolio-link" href="#" target="_blank" rel="noopener noreferrer">Portafolio</a>
                       </span>
                     </div>
-                    <p class="meta-line" style="margin-top:0.3rem;">
+                    <p class="meta-line meta-line-gap">
                       <span class="link-text">+500 contactos</span>
                       <span aria-hidden="true">·</span>
                       <span id="profile-years"></span>
@@ -382,8 +382,8 @@
 
                 <div class="open-roles-box">
                   <div>
-                    <p style="font-weight:700;">Abierto a oportunidades laborales <span style="font-weight:400;color:var(--muted);">(Visible para reclutadores)</span></p>
-                    <p id="open-roles-list" style="color:var(--muted);margin-top:0.15rem;"></p>
+                    <p class="open-roles-heading">Abierto a oportunidades laborales <span class="open-roles-sub">(Visible para reclutadores)</span></p>
+                    <p id="open-roles-list" class="open-roles-list"></p>
                   </div>
                   <span class="status-text-ok">Activo</span>
                 </div>
@@ -400,9 +400,9 @@
                 <span class="meta-subtle">Skills-First · Boolean SEO</span>
               </div>
 
-              <div style="display:flex;flex-direction:column;gap:0.55rem;">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;">
-                  <strong style="font-size:0.8rem;">Consulta Booleana que usan los recruiters para tu rol:</strong>
+              <div class="stack-md">
+                <div class="row-between">
+                  <strong class="sub-strong-label">Consulta Booleana que usan los recruiters para tu rol:</strong>
                   <span class="copy-wrap">
                     <button type="button" class="btn btn-secondary btn-sm copy-btn" command="--copy" commandfor="bool-query" aria-label="Copiar búsqueda booleana">
                       <svg class="icon-copy" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
@@ -419,10 +419,10 @@
               <div class="intel-grid">
                 <div class="intel-panel">
                   <strong>Filtro Anti-Clichés de IA</strong>
-                  <div id="cliche-list" style="display:flex;flex-direction:column;gap:0.45rem;"></div>
+                  <div id="cliche-list" class="stack-sm"></div>
                 </div>
                 <div class="intel-panel">
-                  <div style="display:flex;align-items:center;justify-content:space-between;gap:0.4rem;">
+                  <div class="row-between-tight">
                     <strong>Nota corta para Recruiters (≤300 chars)</strong>
                     <span class="copy-wrap">
                       <button type="button" class="btn btn-secondary btn-sm copy-btn" command="--copy" commandfor="outreach-note" aria-label="Copiar mensaje para recruiters">
@@ -433,13 +433,13 @@
                       <span class="copy-tip" role="status"></span>
                     </span>
                   </div>
-                  <p id="outreach-note" style="color:var(--text);line-height:1.45;"></p>
-                  <p id="title-std-note" style="color:var(--muted);border-top:1px solid var(--border);padding-top:0.45rem;margin-top:0.2rem;"></p>
+                  <p id="outreach-note" class="outreach-note"></p>
+                  <p id="title-std-note" class="title-std-note"></p>
                 </div>
               </div>
 
               <div id="job-match-box" class="subtle-callout">
-                <strong>Ajuste de mercado / Vacante:</strong> <span id="job-match-text" style="color:var(--muted);"></span>
+                <strong>Ajuste de mercado / Vacante:</strong> <span id="job-match-text" class="text-muted"></span>
               </div>
             </section>
 
@@ -461,7 +461,7 @@
                   <h2 id="h-about">Acerca de</h2>
                   <p id="about-sub" class="sec-sub">Gancho inicial (&lt;240 chars antes del corte) + logros concretos + CTA</p>
                 </div>
-                <div style="display:flex;gap:0.4rem;">
+                <div class="row-tight">
                   <button type="button" id="btn-edit-about" class="btn btn-secondary btn-sm">Editar</button>
                   <span class="copy-wrap">
                     <button type="button" class="btn btn-secondary btn-sm copy-btn" command="--copy" commandfor="about-full" aria-label="Copiar Acerca de">
@@ -514,14 +514,14 @@
               <div id="skills-copy-src" class="visually-hidden"></div>
               <div id="skills-wrap" class="chips-wrap"></div>
 
-              <form id="add-skill-form" style="display:flex;gap:0.5rem;margin-top:0.85rem;">
+              <form id="add-skill-form" class="add-skill-form">
                 <label for="new-skill-input" class="visually-hidden">Agregar aptitud</label>
                 <input id="new-skill-input" type="text" class="field-input" placeholder="Añadir otra aptitud real...">
                 <button type="submit" class="btn btn-secondary">Añadir</button>
               </form>
 
               <div id="missing-kw-box" class="missing-kw-box">
-                <strong style="font-size:0.78rem;">Keywords de alta demanda sugeridas por IA (clic en + si las dominas):</strong>
+                <strong class="missing-kw-label">Keywords de alta demanda sugeridas por IA (clic en + si las dominas):</strong>
                 <div id="missing-kw-list" class="chips-wrap"></div>
               </div>
             </section>
@@ -529,15 +529,15 @@
             <!-- 6. Education & Languages -->
             <div class="two-col-mini">
               <section class="card card-pad" aria-labelledby="h-edu">
-                <h2 id="h-edu" style="font-size:1rem;margin-bottom:0.75rem;">Educación y Certificaciones</h2>
+                <h2 id="h-edu" class="mini-sec-title">Educación y Certificaciones</h2>
                 <ul id="edu-list" class="simple-list"></ul>
-                <div id="certs-wrap" hidden style="margin-top:0.85rem;padding-top:0.75rem;border-top:1px solid var(--border);">
-                  <h3 style="font-size:0.76rem;color:var(--muted);margin-bottom:0.45rem;">Certificaciones</h3>
+                <div id="certs-wrap" class="certs-section" hidden>
+                  <h3 class="mini-sub-title">Certificaciones</h3>
                   <ul id="certs-list" class="simple-list"></ul>
                 </div>
               </section>
               <section class="card card-pad" aria-labelledby="h-lang">
-                <h2 id="h-lang" style="font-size:1rem;margin-bottom:0.75rem;">Idiomas</h2>
+                <h2 id="h-lang" class="mini-sec-title">Idiomas</h2>
                 <ul id="lang-list" class="simple-list"></ul>
               </section>
             </div>
@@ -547,8 +547,8 @@
           <aside class="sidebar" aria-label="Auditoría y re-optimización con IA">
             <!-- Score Card -->
             <section class="card card-pad" aria-labelledby="h-score">
-              <div class="sec-head" style="margin-bottom:0.75rem;">
-                <h2 id="h-score" style="font-size:0.95rem;">Auditoría LinkedIn 2026</h2>
+              <div class="sec-head sec-head-md">
+                <h2 id="h-score" class="side-sec-title">Auditoría LinkedIn 2026</h2>
                 <span id="score-tier" class="meta-subtle">Evaluado</span>
               </div>
               <div class="score-row">
@@ -562,16 +562,16 @@
                     <span class="gauge-sub">/100</span>
                   </div>
                 </div>
-                <p id="score-summary" style="font-size:0.79rem;color:var(--muted);"></p>
+                <p id="score-summary" class="score-summary"></p>
               </div>
               <ul id="score-breakdown" class="breakdown-list"></ul>
             </section>
 
             <!-- Calibrated Screening Card -->
             <section id="screening-card" class="card card-pad" aria-labelledby="h-screen" hidden>
-              <div class="sec-head" style="margin-bottom:0.55rem;">
+              <div class="sec-head sec-head-sm">
                 <div>
-                  <h2 id="h-screen" style="font-size:0.95rem;">Screening Calibrado IA</h2>
+                  <h2 id="h-screen" class="side-sec-title">Screening Calibrado IA</h2>
                   <p class="sec-sub">Probabilidades estimadas de filtro reclutador</p>
                 </div>
                 <span id="screen-overall" class="meta-subtle">0%</span>
@@ -581,8 +581,8 @@
 
             <!-- AI Re-optimize Card -->
             <section class="card card-pad" aria-labelledby="h-reopt">
-              <h2 id="h-reopt" style="font-size:0.95rem;margin-bottom:0.65rem;">Re-optimizar perfil con IA</h2>
-              <form id="reopt-form" style="display:flex;flex-direction:column;gap:0.65rem;">
+              <h2 id="h-reopt" class="side-sec-title side-sec-title-gap">Re-optimizar perfil con IA</h2>
+              <form id="reopt-form" class="reopt-form">
                 <div class="field">
                   <label for="reopt-role">Rol objetivo</label>
                   <input id="reopt-role" type="text" class="field-input" placeholder="Ej. Tech Lead, Head of Growth...">
@@ -595,7 +595,7 @@
                   <label for="reopt-jd">Vacante objetivo (opcional)</label>
                   <textarea id="reopt-jd" rows="2" class="field-input" placeholder="Pega requisitos clave de una oferta..."></textarea>
                 </div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.5rem;">
+                <div class="reopt-grid-2">
                   <div class="field">
                     <label for="reopt-tone">Tono</label>
                     <select id="reopt-tone" class="field-input">
@@ -618,33 +618,33 @@
 
             <!-- Compact Recruiter Preview + Launch Full View -->
             <section class="card card-pad" aria-labelledby="h-rec">
-              <div class="sec-head" style="margin-bottom:0.35rem;">
-                <h2 id="h-rec" style="font-size:0.95rem;">Vista previa de búsqueda</h2>
+              <div class="sec-head sec-head-xs">
+                <h2 id="h-rec" class="side-sec-title">Vista previa de búsqueda</h2>
                 <span class="meta-subtle">Escaneo 6s</span>
               </div>
-              <p style="font-size:0.77rem;color:var(--muted);">Cómo apareces en LinkedIn Recruiter antes del clic:</p>
+              <p class="rec-mini-intro">Cómo apareces en LinkedIn Recruiter antes del clic:</p>
               <div class="recruiter-preview">
                 <div class="rec-head">
                   <div id="rec-avatar" class="rec-avatar">US</div>
-                  <div style="min-width:0;flex:1;">
-                    <p id="rec-name" class="link-text" style="font-size:0.84rem;"></p>
-                    <p id="rec-headline" style="font-size:0.78rem;line-height:1.35;"></p>
-                    <p id="rec-location" style="font-size:0.74rem;color:var(--muted);margin-top:0.15rem;"></p>
+                  <div class="min-w-0 flex-1">
+                    <p id="rec-name" class="link-text rec-mini-name"></p>
+                    <p id="rec-headline" class="rec-mini-headline"></p>
+                    <p id="rec-location" class="rec-mini-location"></p>
                   </div>
                 </div>
-                <div style="padding-top:0.5rem;border-top:1px solid var(--border);font-size:0.76rem;">
-                  <p style="color:var(--muted);"><strong style="color:var(--text);">Actual:</strong> <span id="rec-current"></span></p>
-                  <p id="rec-tags" class="meta-inline-list" style="margin-top:0.35rem;"></p>
+                <div class="rec-mini-footer">
+                  <p class="text-muted"><strong class="text-main">Actual:</strong> <span id="rec-current"></span></p>
+                  <p id="rec-tags" class="meta-inline-list rec-mini-tags"></p>
                 </div>
               </div>
-              <button type="button" id="btn-sidebar-recruiter" class="btn btn-primary btn-sm" style="width:100%;margin-top:0.65rem;">
+              <button type="button" id="btn-sidebar-recruiter" class="btn btn-primary btn-sm btn-full-gap">
                 Abrir vista completa de LinkedIn Recruiter
               </button>
             </section>
 
             <!-- Action Checklist -->
             <section class="card card-pad" aria-labelledby="h-actions">
-              <h2 id="h-actions" style="font-size:0.95rem;margin-bottom:0.7rem;">Plan de acción prioritario</h2>
+              <h2 id="h-actions" class="side-sec-title side-sec-title-gap">Plan de acción prioritario</h2>
               <ul id="action-list" class="checklist"></ul>
             </section>
           </aside>
@@ -669,15 +669,17 @@
             </div>
           </div>
 
-          <form id="rec-search-form" class="rec-search-bar">
-            <div class="rec-search-input-wrap">
-              <svg class="rec-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <label for="rec-bool-input" class="visually-hidden">Consulta de búsqueda booleana de LinkedIn Recruiter</label>
-              <input id="rec-bool-input" type="text" class="rec-bool-input" placeholder='Ej. ("Senior" OR "Lead") AND ("TypeScript" OR "React")' spellcheck="false">
-            </div>
-            <button type="submit" class="btn btn-primary btn-sm">Buscar</button>
-            <button type="button" id="btn-rec-reset-search" class="btn rec-ghost-btn btn-sm">Restablecer</button>
-          </form>
+          <search aria-label="Búsqueda booleana de candidatos">
+            <form id="rec-search-form" class="rec-search-bar">
+              <div class="rec-search-input-wrap">
+                <svg class="rec-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <label for="rec-bool-input" class="visually-hidden">Consulta de búsqueda booleana de LinkedIn Recruiter</label>
+                <input id="rec-bool-input" type="search" class="rec-bool-input" placeholder='Ej. ("Senior" OR "Lead") AND ("TypeScript" OR "React")' spellcheck="false">
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">Buscar</button>
+              <button type="button" id="btn-rec-reset-search" class="btn rec-ghost-btn btn-sm">Restablecer</button>
+            </form>
+          </search>
 
           <div class="rec-chrome-sub">
             <div class="rec-view-tabs" role="group" aria-label="Diseño de vista Recruiter">
@@ -732,7 +734,7 @@
               </div>
               <p class="rec-filter-caption">En el perfil:</p>
               <div id="rec-filter-skills-present" class="rec-filter-chips"></div>
-              <p class="rec-filter-caption" style="margin-top:0.55rem;">Keywords 2026 ausentes (prueba de impacto):</p>
+              <p class="rec-filter-caption rec-filter-caption-gap">Keywords 2026 ausentes (prueba de impacto):</p>
               <div id="rec-filter-skills-missing" class="rec-filter-chips"></div>
             </div>
 
@@ -751,15 +753,15 @@
                 <h3>Destacados (Spotlights)</h3>
               </div>
               <div id="rec-filter-spotlights" class="rec-filter-checks">
-                <label class="rec-check-row">
+                <label class="rec-check-row" for="flt-spot-otw">
                   <input type="checkbox" id="flt-spot-otw">
                   <span>Abierto a oportunidades (#OpenToWork)</span>
                 </label>
-                <label class="rec-check-row">
+                <label class="rec-check-row" for="flt-spot-metrics">
                   <input type="checkbox" id="flt-spot-metrics" checked>
                   <span>Logros con métricas verificables</span>
                 </label>
-                <label class="rec-check-row">
+                <label class="rec-check-row" for="flt-spot-authentic">
                   <input type="checkbox" id="flt-spot-authentic">
                   <span>Sin clichés genéricos de IA</span>
                 </label>
@@ -804,7 +806,10 @@
               <div class="rec-result-body">
                 <div class="rec-result-left">
                   <div class="rec-select-avatar">
-                    <input type="checkbox" id="rec-cand-check" aria-label="Seleccionar candidato" checked>
+                    <label for="rec-cand-check" class="rec-check-target">
+                      <span class="visually-hidden">Seleccionar candidato</span>
+                      <input type="checkbox" id="rec-cand-check" checked>
+                    </label>
                     <div id="rec-card-avatar" class="rec-card-avatar">US</div>
                   </div>
 
@@ -853,9 +858,9 @@
               <!-- Recruiter Sheet Header & Match Summary -->
               <div class="rec-sheet-top">
                 <div class="rec-sheet-tabs" role="tablist" aria-label="Secciones del candidato en LinkedIn Recruiter">
-                  <button type="button" class="rec-sheet-tab" role="tab" data-rec-tab="profile" aria-selected="true">Perfil del candidato</button>
-                  <button type="button" class="rec-sheet-tab" role="tab" data-rec-tab="screening" aria-selected="false">Evaluación Calibrada IA</button>
-                  <button type="button" class="rec-sheet-tab" role="tab" data-rec-tab="activity" aria-selected="false">Notas e InMail</button>
+                  <button type="button" id="rec-tab-profile" class="rec-sheet-tab" role="tab" data-rec-tab="profile" aria-selected="true" aria-controls="rec-panel-profile" tabindex="0">Perfil del candidato</button>
+                  <button type="button" id="rec-tab-screening" class="rec-sheet-tab" role="tab" data-rec-tab="screening" aria-selected="false" aria-controls="rec-panel-screening" tabindex="-1">Evaluación Calibrada IA</button>
+                  <button type="button" id="rec-tab-activity" class="rec-sheet-tab" role="tab" data-rec-tab="activity" aria-selected="false" aria-controls="rec-panel-activity" tabindex="-1">Notas e InMail</button>
                 </div>
                 <div class="rec-sheet-kpis">
                   <span id="rec-kpi-skills">Skills: 0/0</span>
@@ -867,7 +872,7 @@
               </div>
 
               <!-- REC TAB 1: FULL PROFILE -->
-              <div id="rec-panel-profile" class="rec-sheet-body" role="tabpanel">
+              <div id="rec-panel-profile" class="rec-sheet-body" role="tabpanel" aria-labelledby="rec-tab-profile">
                 <!-- Recruiter Highlights Strip -->
                 <div class="rec-highlights-grid">
                   <div class="rec-hl-box">
@@ -925,8 +930,8 @@
               </div>
 
               <!-- REC TAB 2: CALIBRATED AI SCREENING -->
-              <div id="rec-panel-screening" class="rec-sheet-body" role="tabpanel" hidden>
-                <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.75rem;">
+              <div id="rec-panel-screening" class="rec-sheet-body" role="tabpanel" aria-labelledby="rec-tab-screening" hidden>
+                <div class="row-between-wrap">
                   <div>
                     <h3>Screening Calibrado de Reclutador</h3>
                     <p class="sec-sub">Señales calibradas de probabilidad de clic en 6s, autenticidad y rigor de impacto.</p>
@@ -938,20 +943,20 @@
 
                 <div class="rec-section-block">
                   <h3>Alertas de clichés IA y estandarización de títulos</h3>
-                  <p id="rec-std-title-note" class="sec-sub" style="margin-bottom:0.65rem;"></p>
-                  <div id="rec-cliches-box" style="display:flex;flex-direction:column;gap:0.5rem;"></div>
+                  <p id="rec-std-title-note" class="sec-sub sec-sub-gap"></p>
+                  <div id="rec-cliches-box" class="stack-sm"></div>
                 </div>
               </div>
 
               <!-- REC TAB 3: RECRUITER NOTES & INMAIL -->
-              <div id="rec-panel-activity" class="rec-sheet-body" role="tabpanel" hidden>
+              <div id="rec-panel-activity" class="rec-sheet-body" role="tabpanel" aria-labelledby="rec-tab-activity" hidden>
                 <div class="rec-activity-grid">
                   <div class="rec-activity-col">
                     <h3>Notas del equipo de selección</h3>
-                    <form id="rec-note-form" style="display:flex;flex-direction:column;gap:0.5rem;margin-top:0.55rem;">
+                    <form id="rec-note-form" class="rec-note-form">
                       <label for="rec-note-input" class="visually-hidden">Añadir nota privada del reclutador</label>
                       <textarea id="rec-note-input" rows="3" class="field-input" placeholder="Ej. Perfil muy sólido en arquitectura React/AWS, validar disponibilidad salarial en primera llamada..."></textarea>
-                      <div style="display:flex;justify-content:flex-end;">
+                      <div class="row-end">
                         <button type="submit" class="btn btn-secondary btn-sm">Guardar nota</button>
                       </div>
                     </form>
@@ -959,14 +964,14 @@
                   </div>
 
                   <div class="rec-activity-col">
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;">
+                    <div class="row-between">
                       <h3>Simulador de InMail</h3>
                       <button type="button" id="btn-rec-gen-inmail" class="btn btn-outline-brand btn-sm">Generar InMail con IA</button>
                     </div>
-                    <p class="sec-sub" style="margin-top:0.2rem;">Cómo te contactaría un reclutador según los puntos fuertes visibles en tu perfil:</p>
+                    <p class="sec-sub sec-sub-top">Cómo te contactaría un reclutador según los puntos fuertes visibles en tu perfil:</p>
                     <div class="rec-inmail-preview">
                       <p class="rec-inmail-subject"><strong>Asunto:</strong> <span id="rec-inmail-subject"></span></p>
-                      <p id="rec-inmail-body" class="about-text" style="margin-top:0.5rem;"></p>
+                      <p id="rec-inmail-body" class="about-text inmail-body-gap"></p>
                     </div>
                   </div>
                 </div>
@@ -1038,14 +1043,14 @@
     <form id="ai-exp-form" class="modal-form">
       <div class="modal-header">
         <h1 id="dexp-title">Crear o mejorar experiencia con IA</h1>
-        <button type="button" id="btn-close-ai-exp" class="btn btn-secondary btn-icon" aria-label="Cerrar">×</button>
+        <button type="submit" id="btn-close-ai-exp" formmethod="dialog" formnovalidate value="cancel" class="btn btn-secondary btn-icon" aria-label="Cerrar">×</button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="ai-exp-index" value="-1">
         <div class="options-grid-2">
           <div class="field">
             <label for="ai-exp-role">Puesto *</label>
-            <input id="ai-exp-role" type="text" class="field-input" placeholder="Ej. Frontend Developer" required>
+            <input id="ai-exp-role" type="text" class="field-input" placeholder="Ej. Frontend Developer" required autofocus>
           </div>
           <div class="field">
             <label for="ai-exp-company">Empresa *</label>
@@ -1068,7 +1073,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" id="btn-cancel-ai-exp" class="btn btn-secondary">Cancelar</button>
+        <button type="submit" id="btn-cancel-ai-exp" formmethod="dialog" formnovalidate value="cancel" class="btn btn-secondary">Cancelar</button>
         <button type="submit" id="btn-submit-ai-exp" class="btn btn-primary">Optimizar experiencia con IA</button>
       </div>
     </form>
@@ -1084,14 +1089,14 @@
       <div class="modal-body">
         <div class="field">
           <label for="ai-post-goal">Objetivo de la publicación</label>
-          <input id="ai-post-goal" type="text" class="field-input" placeholder="Ej. Anunciar búsqueda de rol Senior, compartir proyecto open-source...">
+          <input id="ai-post-goal" type="text" class="field-input" placeholder="Ej. Anunciar búsqueda de rol Senior, compartir proyecto open-source..." autofocus>
         </div>
         <div>
           <button type="button" id="btn-run-post-ai" class="btn btn-primary btn-sm">Generar con IA</button>
         </div>
-        <div id="ai-post-output" hidden style="display:flex;flex-direction:column;gap:0.75rem;">
+        <div id="ai-post-output" class="ai-post-output" hidden>
           <div class="intel-panel">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
+            <div class="row-between">
               <strong>Borrador de publicación para LinkedIn</strong>
               <span class="copy-wrap">
                 <button type="button" class="btn btn-secondary btn-sm copy-btn" command="--copy" commandfor="ai-post-text" aria-label="Copiar publicación">
@@ -1106,7 +1111,7 @@
           </div>
           <div class="intel-panel">
             <strong>InMail que recibirías desde LinkedIn Recruiter</strong>
-            <p style="font-weight:700;" id="ai-post-inmail-subj"></p>
+            <p class="inmail-subj-strong" id="ai-post-inmail-subj"></p>
             <div id="ai-post-inmail-body" class="about-text"></div>
           </div>
         </div>

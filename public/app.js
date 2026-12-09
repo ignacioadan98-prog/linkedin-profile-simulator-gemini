@@ -879,7 +879,9 @@ function renderRecruiterView() {
   $('rec-kpi-score').textContent = `Auditoría: ${Math.round(p.audit?.totalScore || 0)}/100`;
 
   document.querySelectorAll('.rec-sheet-tab').forEach((tab) => {
-    tab.setAttribute('aria-selected', String(tab.dataset.recTab === r.activeTab));
+    const isActive = tab.dataset.recTab === r.activeTab;
+    tab.setAttribute('aria-selected', String(isActive));
+    tab.tabIndex = isActive ? 0 : -1;
   });
   $('rec-panel-profile').hidden = r.activeTab !== 'profile';
   $('rec-panel-screening').hidden = r.activeTab !== 'screening';
@@ -1102,17 +1104,52 @@ async function submitAnalysis({ file, cvText, sampleId }) {
    EVENT LISTENERS
    ========================================================= */
 
+/* Reusable ARIA Tabs Keyboard Navigation (ArrowLeft/ArrowRight/Home/End + roving tabindex) */
+function bindTablistKeyboard(tablistSelector, onActivate) {
+  const tablist = document.querySelector(tablistSelector);
+  if (!tablist) return;
+  tablist.addEventListener('keydown', (e) => {
+    const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+    const currentIndex = tabs.indexOf(document.activeElement);
+    if (currentIndex === -1 || !tabs.length) return;
+
+    let nextIndex = -1;
+    if (e.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') nextIndex = 0;
+    else if (e.key === 'End') nextIndex = tabs.length - 1;
+    if (nextIndex === -1) return;
+
+    e.preventDefault();
+    const nextTab = tabs[nextIndex];
+    onActivate(nextTab);
+    nextTab.focus();
+  });
+}
+
 /* Start View Tabs (Upload CV vs Create from Scratch) */
 function switchStartTab(tabName) {
   const isScratch = tabName === 'scratch';
-  $('tab-cv').setAttribute('aria-selected', String(!isScratch));
-  $('tab-scratch').setAttribute('aria-selected', String(isScratch));
+  const tabCv = $('tab-cv');
+  const tabScratch = $('tab-scratch');
+  tabCv.setAttribute('aria-selected', String(!isScratch));
+  tabCv.tabIndex = isScratch ? -1 : 0;
+  tabScratch.setAttribute('aria-selected', String(isScratch));
+  tabScratch.tabIndex = isScratch ? 0 : -1;
   $('panel-cv').hidden = isScratch;
   $('panel-scratch').hidden = !isScratch;
   $('upload-error').hidden = true;
 }
 $('tab-cv').addEventListener('click', () => switchStartTab('cv'));
 $('tab-scratch').addEventListener('click', () => switchStartTab('scratch'));
+bindTablistKeyboard('.start-tabs', (tab) => {
+  switchStartTab(tab.id === 'tab-scratch' ? 'scratch' : 'cv');
+});
+bindTablistKeyboard('.rec-sheet-tabs', (tab) => {
+  if (!tab.dataset.recTab) return;
+  state.recruiter.activeTab = tab.dataset.recTab;
+  renderRecruiterView();
+});
 
 $('btn-fill-demo-scratch').addEventListener('click', () => {
   $('sc-name').value = 'Mateo Navarro Ruiz';
@@ -1612,10 +1649,10 @@ $('exp-list').addEventListener('click', (e) => {
   if (!btn) return;
   openAiExpModal(Number(btn.dataset.enhanceExp));
 });
-$('btn-close-ai-exp').addEventListener('click', () => dlgAiExp.close());
-$('btn-cancel-ai-exp').addEventListener('click', () => dlgAiExp.close());
+dlgAiExp.addEventListener('close', () => { dlgAiExp.returnValue = ''; });
 
 $('ai-exp-form').addEventListener('submit', async (e) => {
+  if (e.submitter?.getAttribute('formmethod') === 'dialog') return;
   e.preventDefault();
   if (!state.profile) return;
   const btn = $('btn-submit-ai-exp');
@@ -1669,6 +1706,7 @@ $('btn-open-post-ai').addEventListener('click', () => {
   if (!state.profile) return;
   dlgAiPost.showModal();
 });
+dlgAiPost.addEventListener('close', () => { dlgAiPost.returnValue = ''; });
 $('btn-run-post-ai').addEventListener('click', async () => {
   if (!state.profile) return;
   const btn = $('btn-run-post-ai');
