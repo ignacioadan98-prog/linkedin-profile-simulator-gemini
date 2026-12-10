@@ -14,7 +14,8 @@
     "@google/genai": "^3.7.0",
     "dotenv": "^16.4.7",
     "express": "^5.1.0",
-    "multer": "^2.5.0"
+    "multer": "^2.5.0",
+    "unpdf": "^3.0.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.1",

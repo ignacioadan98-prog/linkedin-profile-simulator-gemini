@@ -16,6 +16,16 @@ import {
   generateLaunchPostAndInmailWithGemini,
   rewriteProfileCopyWithGemini
 } from './gemini.js';
+import {
+  analyzeCvLocally,
+  createProfileFromScratchLocally,
+  enhanceExperienceLocally,
+  evaluateRecruiterDecisionsLocally,
+  extractPdfTextWithPdfJs,
+  generateBannerLocally,
+  generateLaunchPostAndInmailLocally,
+  rewriteProfileCopyLocally
+} from './localAnalyzer.js';
 import type { CareerTone, LinkedInProfileSimulation, OutputLang } from './schema.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -283,31 +293,77 @@ app.post('/api/analyze-cv', upload.single('cv'), async (req: Request, res: Respo
       return;
     }
 
-    const profile = await analyzeCvWithGemini({
-      fileBuffer,
-      mimeType,
-      cvText,
-      targetRole,
-      jobDescription,
-      tone,
-      lang
-    });
+    try {
+      const profile = await analyzeCvWithGemini({
+        fileBuffer,
+        mimeType,
+        cvText,
+        targetRole,
+        jobDescription,
+        tone,
+        lang
+      });
 
-    const calibratedScreening = await evaluateRecruiterDecisions({
-      profile,
-      targetRole,
-      jobDescription
-    });
+      const calibratedScreening =
+        (await evaluateRecruiterDecisions({
+          profile,
+          targetRole,
+          jobDescription
+        })) || evaluateRecruiterDecisionsLocally({ profile, targetRole, jobDescription });
 
-    res.json({
-      sourceName,
-      models: {
-        analysis: ANALYSIS_MODEL,
-        screening: calibratedScreening ? SCREENING_MODEL : null
-      },
-      profile,
-      calibratedScreening
-    });
+      res.json({
+        sourceName,
+        fallback: false,
+        models: {
+          analysis: ANALYSIS_MODEL,
+          screening: calibratedScreening ? SCREENING_MODEL : null
+        },
+        profile,
+        calibratedScreening
+      });
+      return;
+    } catch (geminiErr: unknown) {
+      console.warn('[analyze-cv] Gemini unavailable, using local fallback:', geminiErr instanceof Error ? geminiErr.message : String(geminiErr));
+
+      let localText = cvText?.trim() || '';
+      if (!localText && fileBuffer && mimeType === 'application/pdf') {
+        try {
+          localText = await extractPdfTextWithPdfJs(fileBuffer);
+        } catch (pdfErr) {
+          console.warn('[analyze-cv] PDF.js extraction failed:', pdfErr instanceof Error ? pdfErr.message : String(pdfErr));
+        }
+      }
+
+      if (!localText || localText.length < 20) {
+        res.status(422).json({
+          error: 'LOCAL_EXTRACTION_EMPTY',
+          message:
+            mimeType?.startsWith('image/')
+              ? 'El modo de respaldo local no procesa imágenes escaneadas. Sube tu CV en PDF con texto, DOCX o TXT, o configura una GEMINI_API_KEY válida.'
+              : 'No se pudo extraer texto legible del documento en modo local. Prueba pegar el texto de tu CV o subir un PDF/DOCX con texto seleccionable.'
+        });
+        return;
+      }
+
+      const { profile, calibratedScreening } = analyzeCvLocally({
+        cvText: localText,
+        targetRole,
+        jobDescription,
+        tone,
+        lang
+      });
+
+      res.json({
+        sourceName: `${sourceName} · Modo local`,
+        fallback: true,
+        models: {
+          analysis: 'local-fallback',
+          screening: 'local-fallback'
+        },
+        profile,
+        calibratedScreening
+      });
+    }
   } catch (err: unknown) {
     handleGeminiError(res, err, 'ANALYSIS_FAILED', 'el análisis del CV');
   }
@@ -339,7 +395,7 @@ app.post('/api/create-profile', async (req: Request, res: Response) => {
     const languages = typeof req.body?.languages === 'string' ? req.body.languages.trim().slice(0, 200) : '';
     const portfolioUrl = typeof req.body?.portfolioUrl === 'string' ? req.body.portfolioUrl.trim().slice(0, 200) : '';
 
-    const profile = await createProfileFromScratchWithGemini({
+    const payload = {
       name,
       currentRole,
       seniority,
@@ -354,23 +410,41 @@ app.post('/api/create-profile', async (req: Request, res: Response) => {
       jobDescription,
       tone,
       lang
-    });
+    };
 
-    const calibratedScreening = await evaluateRecruiterDecisions({
-      profile,
-      targetRole: targetRole || currentRole,
-      jobDescription
-    });
+    try {
+      const profile = await createProfileFromScratchWithGemini(payload);
+      const calibratedScreening =
+        (await evaluateRecruiterDecisions({
+          profile,
+          targetRole: targetRole || currentRole,
+          jobDescription
+        })) || evaluateRecruiterDecisionsLocally({ profile, targetRole: targetRole || currentRole, jobDescription });
 
-    res.json({
-      sourceName: 'Perfil creado desde cero con IA',
-      models: {
-        analysis: ANALYSIS_MODEL,
-        screening: calibratedScreening ? SCREENING_MODEL : null
-      },
-      profile,
-      calibratedScreening
-    });
+      res.json({
+        sourceName: 'Perfil creado desde cero con IA',
+        fallback: false,
+        models: {
+          analysis: ANALYSIS_MODEL,
+          screening: calibratedScreening ? SCREENING_MODEL : null
+        },
+        profile,
+        calibratedScreening
+      });
+    } catch (geminiErr: unknown) {
+      console.warn('[create-profile] Gemini unavailable, using local fallback:', geminiErr instanceof Error ? geminiErr.message : String(geminiErr));
+      const { profile, calibratedScreening } = createProfileFromScratchLocally(payload);
+      res.json({
+        sourceName: 'Perfil creado desde cero · Modo local',
+        fallback: true,
+        models: {
+          analysis: 'local-fallback',
+          screening: 'local-fallback'
+        },
+        profile,
+        calibratedScreening
+      });
+    }
   } catch (err: unknown) {
     handleGeminiError(res, err, 'CREATE_PROFILE_FAILED', 'la creación del perfil con IA');
   }
@@ -383,12 +457,18 @@ app.post('/api/recruiter-audit', async (req: Request, res: Response) => {
       res.status(400).json({ error: 'INVALID_PROFILE', message: 'Perfil inválido.' });
       return;
     }
-    const calibratedScreening = await evaluateRecruiterDecisions({
-      profile,
-      targetRole: typeof req.body?.targetRole === 'string' ? req.body.targetRole.slice(0, 120) : '',
-      jobDescription: typeof req.body?.jobDescription === 'string' ? req.body.jobDescription.slice(0, 4000) : ''
-    });
-    res.json({ calibratedScreening });
+    const targetRole = typeof req.body?.targetRole === 'string' ? req.body.targetRole.slice(0, 120) : '';
+    const jobDescription = typeof req.body?.jobDescription === 'string' ? req.body.jobDescription.slice(0, 4000) : '';
+
+    try {
+      const calibratedScreening =
+        (await evaluateRecruiterDecisions({ profile, targetRole, jobDescription })) ||
+        evaluateRecruiterDecisionsLocally({ profile, targetRole, jobDescription });
+      res.json({ calibratedScreening });
+    } catch {
+      const calibratedScreening = evaluateRecruiterDecisionsLocally({ profile, targetRole, jobDescription });
+      res.json({ calibratedScreening, fallback: true });
+    }
   } catch (err: unknown) {
     handleGeminiError(res, err, 'SCREENING_FAILED', 'el screening calibrado');
   }
@@ -402,16 +482,22 @@ app.post('/api/rewrite-section', async (req: Request, res: Response) => {
       return;
     }
 
-    const result = await rewriteProfileCopyWithGemini({
+    const opts = {
       profile,
       targetRole: typeof req.body?.targetRole === 'string' ? req.body.targetRole.slice(0, 120) : '',
       jobDescription: typeof req.body?.jobDescription === 'string' ? req.body.jobDescription.slice(0, 4000) : '',
       customInstruction: typeof req.body?.customInstruction === 'string' ? req.body.customInstruction.slice(0, 400) : '',
       tone: parseTone(req.body?.tone),
       lang: parseLang(req.body?.lang)
-    });
+    };
 
-    res.json({ model: ANALYSIS_MODEL, ...result });
+    try {
+      const result = await rewriteProfileCopyWithGemini(opts);
+      res.json({ model: ANALYSIS_MODEL, fallback: false, ...result });
+    } catch {
+      const result = rewriteProfileCopyLocally(opts);
+      res.json({ model: 'local-fallback', fallback: true, ...result });
+    }
   } catch (err: unknown) {
     handleGeminiError(res, err, 'REWRITE_FAILED', 'la reescritura con IA');
   }
@@ -431,7 +517,7 @@ app.post('/api/enhance-experience', async (req: Request, res: Response) => {
       return;
     }
 
-    const experience = await enhanceExperienceWithGemini({
+    const opts = {
       role,
       company,
       dates: typeof req.body?.dates === 'string' ? req.body.dates.trim().slice(0, 80) : 'Actualidad',
@@ -440,9 +526,15 @@ app.post('/api/enhance-experience', async (req: Request, res: Response) => {
       targetRole: typeof req.body?.targetRole === 'string' ? req.body.targetRole.trim().slice(0, 120) : '',
       tone: parseTone(req.body?.tone),
       lang: parseLang(req.body?.lang)
-    });
+    };
 
-    res.json({ model: ANALYSIS_MODEL, experience });
+    try {
+      const experience = await enhanceExperienceWithGemini(opts);
+      res.json({ model: ANALYSIS_MODEL, fallback: false, experience });
+    } catch {
+      const experience = enhanceExperienceLocally(opts);
+      res.json({ model: 'local-fallback', fallback: true, experience });
+    }
   } catch (err: unknown) {
     handleGeminiError(res, err, 'ENHANCE_EXP_FAILED', 'la mejora de experiencia con IA');
   }
@@ -455,13 +547,19 @@ app.post('/api/generate-post', async (req: Request, res: Response) => {
       res.status(400).json({ error: 'INVALID_PROFILE', message: 'Perfil inválido.' });
       return;
     }
-    const result = await generateLaunchPostAndInmailWithGemini({
+    const opts = {
       profile,
       goal: typeof req.body?.goal === 'string' ? req.body.goal.slice(0, 300) : '',
       tone: parseTone(req.body?.tone),
       lang: parseLang(req.body?.lang)
-    });
-    res.json({ model: ANALYSIS_MODEL, ...result });
+    };
+    try {
+      const result = await generateLaunchPostAndInmailWithGemini(opts);
+      res.json({ model: ANALYSIS_MODEL, fallback: false, ...result });
+    } catch {
+      const result = generateLaunchPostAndInmailLocally(opts);
+      res.json({ model: 'local-fallback', fallback: true, ...result });
+    }
   } catch (err: unknown) {
     handleGeminiError(res, err, 'POST_FAILED', 'la generación de publicación e InMail');
   }
@@ -474,8 +572,13 @@ app.post('/api/generate-banner', async (req: Request, res: Response) => {
     const skills = Array.isArray(req.body?.skills) ? req.body.skills.slice(0, 6).map(String) : [];
     const styleHint = typeof req.body?.styleHint === 'string' ? req.body.styleHint.slice(0, 200) : undefined;
 
-    const banner = await generateBannerWithGemini({ role, track, skills, styleHint });
-    res.json({ model: BANNER_MODEL, ...banner });
+    try {
+      const banner = await generateBannerWithGemini({ role, track, skills, styleHint });
+      res.json({ model: BANNER_MODEL, fallback: false, ...banner });
+    } catch {
+      const banner = generateBannerLocally({ role, track, skills });
+      res.json({ model: 'local-fallback', fallback: true, ...banner });
+    }
   } catch (err: unknown) {
     handleGeminiError(res, err, 'BANNER_FAILED', 'la generación del banner IA');
   }

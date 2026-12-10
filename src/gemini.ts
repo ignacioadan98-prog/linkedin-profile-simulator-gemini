@@ -17,18 +17,22 @@ export const SCREENING_MODEL = 'gemini-decision-1';
 export const BANNER_MODEL = 'gemini-nano-banana-2.1';
 
 function getClient(apiVersion?: 'v1' | 'v1beta'): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY_MISSING');
   }
+  const isVertexExpress = apiKey.startsWith('AQ.');
   const httpOptions = {
     headers: {
       'User-Agent': 'aistudio-build'
     }
   };
-  return apiVersion
-    ? new GoogleGenAI({ apiKey, apiVersion, httpOptions })
-    : new GoogleGenAI({ apiKey, httpOptions });
+  return new GoogleGenAI({
+    apiKey,
+    ...(isVertexExpress ? { vertexai: true } : {}),
+    ...(apiVersion ? { apiVersion } : {}),
+    httpOptions
+  });
 }
 
 async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T> {

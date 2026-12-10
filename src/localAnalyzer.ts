@@ -557,3 +557,355 @@ export function analyzeCvLocally(params: {
 
   return { profile, calibratedScreening };
 }
+
+export function createProfileFromScratchLocally(params: {
+  name: string;
+  currentRole: string;
+  seniority: string;
+  location: string;
+  yearsExperience: number;
+  skills: string;
+  background: string;
+  education?: string;
+  languages?: string;
+  portfolioUrl?: string;
+  targetRole?: string;
+  jobDescription?: string;
+  tone: CareerTone;
+  lang: OutputLang;
+}): { profile: LinkedInProfileSimulation; calibratedScreening: CalibratedScreening } {
+  const synthCv = [
+    params.name,
+    params.currentRole,
+    [params.location, params.portfolioUrl].filter(Boolean).join(' | '),
+    '',
+    'EXPERIENCIA LABORAL',
+    params.background,
+    '',
+    params.skills ? `HABILIDADES\n${params.skills}` : '',
+    params.education ? `EDUCACIÓN\n${params.education}` : '',
+    params.languages ? `IDIOMAS\n${params.languages}` : ''
+  ]
+    .filter((block) => block !== undefined)
+    .join('\n');
+
+  const res = analyzeCvLocally({
+    cvText: synthCv,
+    targetRole: params.targetRole || params.currentRole,
+    jobDescription: params.jobDescription,
+    tone: params.tone,
+    lang: params.lang
+  });
+
+  res.profile.name = titleCaseIfAllCaps(params.name);
+  res.profile.customSlug = `linkedin.com/in/${slugify(params.name)}`;
+  if (params.location) res.profile.location = params.location;
+  if (params.portfolioUrl) res.profile.portfolioUrl = params.portfolioUrl;
+  res.profile.yearsExperience = Math.max(1, params.yearsExperience || res.profile.yearsExperience);
+
+  const explicitSkills = params.skills
+    .split(/[,;•·|\n]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2);
+  if (explicitSkills.length) {
+    res.profile.allSkills = Array.from(new Set([...explicitSkills, ...res.profile.allSkills])).slice(0, 24);
+    res.profile.top5Skills = res.profile.allSkills.slice(0, 5);
+  }
+
+  return res;
+}
+
+export function evaluateRecruiterDecisionsLocally(params: {
+  profile: LinkedInProfileSimulation;
+  targetRole?: string;
+  jobDescription?: string;
+}): CalibratedScreening {
+  const p = params.profile;
+  const headline = p.headlineVariants?.seoImpact || p.originalHeadline || p.primaryRole;
+  const bullets = (p.experience || []).flatMap((e) => e.bullets || []);
+  const metricBullets = bullets.filter((b) => b.hasMetric).length;
+  const boolTokens = p.recruiterIntelligence?.booleanTokens || [];
+  const boolPct = boolTokens.length
+    ? Math.round((boolTokens.filter((t) => t.matched).length / boolTokens.length) * 100)
+    : 75;
+  const clichePenalty = (p.recruiterIntelligence?.aiClicheAlerts?.length || 0) * 8;
+  const scan6s = Math.max(45, Math.min(96, (headline.length >= 50 && headline.length <= 220 ? 84 : 68) + Math.min(12, (p.top5Skills?.length || 0) * 2)));
+  const impactScore = Math.max(35, Math.min(96, 48 + metricBullets * 11));
+  const authenticity = Math.max(50, Math.min(96, 92 - clichePenalty));
+  const skillsFit = Math.max(45, Math.min(96, Math.round((Math.min(p.allSkills?.length || 0, 12) / 12) * 92)));
+  const overallReadiness = Math.round((scan6s + boolPct + impactScore + authenticity + skillsFit) / 5);
+
+  return {
+    model: 'local-fallback',
+    overallReadiness,
+    signals: [
+      {
+        id: 'scan_6s',
+        label: 'Probabilidad de clic en escaneo de 6s',
+        kind: 'probability',
+        value: scan6s,
+        confidence: 86,
+        verdict: scan6s >= 80 ? 'Titular claro y competitivo en resultados' : 'Refuerza el rol y especialidad en los primeros 70 caracteres'
+      },
+      {
+        id: 'bool_match',
+        label: 'Alineación con búsqueda booleana',
+        kind: 'probability',
+        value: boolPct,
+        confidence: 88,
+        verdict: `${boolPct}% de los términos clave presentes en el perfil`
+      },
+      {
+        id: 'impact_rigor',
+        label: 'Rigor de impacto cuantificado (XYZ)',
+        kind: 'rubric',
+        value: impactScore,
+        confidence: 84,
+        verdict: `${metricBullets} logros con métricas verificables detectados`
+      },
+      {
+        id: 'authenticity',
+        label: 'Voz auténtica (libre de clichés IA)',
+        kind: 'rubric',
+        value: authenticity,
+        confidence: 87,
+        verdict: clichePenalty === 0 ? 'Redacción concreta sin clichés genéricos' : 'Conviene reemplazar frases genéricas detectadas'
+      },
+      {
+        id: 'skills_first',
+        label: 'Cobertura Skills-First 2026',
+        kind: 'probability',
+        value: skillsFit,
+        confidence: 85,
+        verdict: `${p.allSkills?.length || 0} aptitudes activas en el Skills Graph`
+      }
+    ]
+  };
+}
+
+export function rewriteProfileCopyLocally(params: {
+  profile: LinkedInProfileSimulation;
+  targetRole?: string;
+  jobDescription?: string;
+  customInstruction?: string;
+  tone: CareerTone;
+  lang: OutputLang;
+}): {
+  headlineVariants: { seoImpact: string; specialist: string; executive: string };
+  optimizedAbout: string;
+  openToRoles: string[];
+  recruiterOutreachNote: string;
+} {
+  const p = params.profile;
+  const isEn = params.lang === 'en';
+  const role = params.targetRole?.trim() || p.primaryRole;
+  const top3 = (p.top5Skills?.length ? p.top5Skills : p.allSkills || []).slice(0, 3);
+  const top3Str = top3.join(' · ') || (isEn ? 'Strategy · Execution' : 'Estrategia · Ejecución');
+  const noteHint = params.customInstruction?.trim() ? ` (${params.customInstruction.trim().slice(0, 55)})` : '';
+
+  const headlineVariants = isEn
+    ? {
+        seoImpact: `${role} | ${top3Str} | Delivering measurable business and product impact`.slice(0, 220),
+        specialist: `${role} — ${top3.join(', ')}${noteHint}`.slice(0, 220),
+        executive: `${role} | Scaling high-impact teams, systems, and revenue outcomes`.slice(0, 220)
+      }
+    : {
+        seoImpact: `${role} | ${top3Str} | Impulsando resultados medibles y ejecución de alto impacto`.slice(0, 220),
+        specialist: `${role} — Especialista en ${top3.join(', ')}${noteHint}`.slice(0, 220),
+        executive: `${role} | Liderazgo, estrategia y crecimiento medible en entornos digitales`.slice(0, 220)
+      };
+
+  const highlights = (p.experience || [])
+    .flatMap((e) => e.bullets || [])
+    .filter((b) => b.hasMetric)
+    .slice(0, 3)
+    .map((b) => `• ${b.optimized}`);
+
+  const toneLead =
+    params.tone === 'executive'
+      ? (isEn ? `I lead initiatives and teams as ${role}, connecting technical execution with business ROI.` : `Lidero iniciativas y equipos como ${role}, conectando la ejecución con el impacto de negocio.`)
+      : params.tone === 'technical'
+      ? (isEn ? `As ${role}, I architect and ship reliable systems centered on ${top3Str}.` : `Como ${role}, diseño y entrego soluciones técnicas sólidas centradas en ${top3Str}.`)
+      : (isEn ? `As ${role}, I help teams turn complex goals into concrete, measurable outcomes.` : `Como ${role}, ayudo a equipos a convertir objetivos complejos en resultados medibles.`);
+
+  const optimizedAbout = [
+    toneLead,
+    params.customInstruction?.trim()
+      ? (isEn ? `Current focus: ${params.customInstruction.trim()}.` : `Enfoque actual: ${params.customInstruction.trim()}.`)
+      : '',
+    highlights.length
+      ? `${isEn ? 'Selected measurable impact:' : 'Impacto reciente comprobable:'}\n${highlights.join('\n')}`
+      : '',
+    `${isEn ? 'Core strengths:' : 'Especialidades clave:'} ${(p.top5Skills || p.allSkills || []).slice(0, 6).join(' · ')}.`,
+    isEn
+      ? `Open to conversations around ${role} roles and high-impact collaborations.`
+      : `Abierto/a a conversar sobre oportunidades de ${role} y proyectos de alto impacto.`
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const openToRoles = Array.from(new Set([role, ...(p.openToRoles || [])])).slice(0, 5);
+  const recruiterOutreachNote = (
+    isEn
+      ? `Hi [Name], noticed you're hiring for ${role}. I bring +${p.yearsExperience || 2} yrs in ${top3Str} with measurable results. Happy to connect!`
+      : `Hola [Nombre], vi que buscas talento para ${role}. Aporto +${p.yearsExperience || 2} años en ${top3Str} con logros medibles. ¡Encantado/a de conectar!`
+  ).slice(0, 295);
+
+  return { headlineVariants, optimizedAbout, openToRoles, recruiterOutreachNote };
+}
+
+export function enhanceExperienceLocally(params: {
+  role: string;
+  company: string;
+  dates: string;
+  location: string;
+  rawNotes: string;
+  targetRole?: string;
+  tone: CareerTone;
+  lang: OutputLang;
+}): ExperienceItem {
+  const isEn = params.lang === 'en';
+  const rawLines = params.rawNotes
+    .split(/\n+/)
+    .map((l) => l.replace(/^[\s•●\-–—*]+/, '').trim())
+    .filter((l) => l.length >= 6)
+    .slice(0, 5);
+
+  const verbs = isEn
+    ? ['Led', 'Designed', 'Optimized', 'Delivered', 'Scaled']
+    : ['Lideré', 'Diseñé', 'Optimicé', 'Implementé', 'Impulsé'];
+
+  const bullets = (rawLines.length ? rawLines : [params.rawNotes.trim()]).map((line, i) => {
+    const hasMetric = /(\d+\s*%|\$\s?\d+|\d+\s?(k|m|x)\b|\+\d+|\d+\s*(usuarios|clientes|personas|equipos|horas|días|meses|users|clients|teams))/i.test(line);
+    const cleaned = line
+      .replace(/^(responsable de|encargad[oa] de|apoyo en|ayud[eé] a|tareas de|responsible for|helped with)\s+/i, '')
+      .trim();
+    const startsWithVerb = /^(lider|diseñ|optimiz|implement|impuls|constru|desarroll|dirig|automatiz|reduj|increment|led|designed|built|optimized|delivered|scaled|automated)/i.test(cleaned);
+    const optimized = startsWithVerb
+      ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
+      : `${verbs[i % verbs.length]} ${cleaned.charAt(0).toLowerCase() + cleaned.slice(1)}`;
+    return {
+      original: line,
+      optimized,
+      hasMetric,
+      improved: optimized !== line,
+      metricSuggestion: hasMetric
+        ? ''
+        : isEn
+        ? 'Add a real metric (%, time saved, revenue, or scale).'
+        : 'Agrega una cifra real (%, tiempo ahorrado, usuarios o impacto).'
+    };
+  });
+
+  const textLower = norm(`${params.role} ${params.rawNotes} ${params.targetRole || ''}`);
+  const allTrackSkills = Object.values(TRACK_CONFIG).flatMap((c) => c.kw);
+  const linkedSkills = Array.from(
+    new Set(allTrackSkills.filter((kw) => textLower.includes(norm(kw))))
+  ).slice(0, 5);
+
+  return {
+    role: params.role,
+    standardizedRole: params.role,
+    company: params.company,
+    dates: params.dates || (isEn ? 'Present' : 'Actualidad'),
+    location: params.location || '',
+    linkedSkills: linkedSkills.length ? linkedSkills : [params.role, isEn ? 'Execution' : 'Ejecución'],
+    bullets
+  };
+}
+
+export function generateLaunchPostAndInmailLocally(params: {
+  profile: LinkedInProfileSimulation;
+  goal: string;
+  tone: CareerTone;
+  lang: OutputLang;
+}): {
+  hook: string;
+  body: string;
+  hashtags: string[];
+  inmailSubject: string;
+  inmailMessage: string;
+} {
+  const p = params.profile;
+  const isEn = params.lang === 'en';
+  const top3 = (p.top5Skills?.length ? p.top5Skills : p.allSkills || []).slice(0, 3);
+  const goalText = params.goal?.trim() || (isEn ? `exploring new ${p.primaryRole} opportunities` : `explorar nuevos retos como ${p.primaryRole}`);
+  const firstAchievement = (p.experience || []).flatMap((e) => e.bullets || []).find((b) => b.hasMetric)?.optimized;
+
+  const hook = isEn
+    ? `After +${p.yearsExperience || 2} years working in ${top3.join(', ') || p.primaryRole}, I'm sharing what I'm focused on next:`
+    : `Después de +${p.yearsExperience || 2} años trabajando en ${top3.join(', ') || p.primaryRole}, comparto mi siguiente paso profesional:`;
+
+  const body = isEn
+    ? [
+        `Right now I'm focused on ${goalText}.`,
+        firstAchievement ? `One recent milestone I'm proud of: ${firstAchievement}` : '',
+        `If your team is looking for a ${p.primaryRole} focused on clear execution and measurable outcomes, feel free to reach out or share this post.`
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+    : [
+        `Actualmente estoy enfocado/a en ${goalText}.`,
+        firstAchievement ? `Un logro reciente del que aprendí mucho: ${firstAchievement}` : '',
+        `Si tu equipo busca un perfil de ${p.primaryRole} enfocado en ejecución clara e impacto real, escríbeme por mensaje directo o comparte esta publicación.`
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+  const hashtags = Array.from(
+    new Set(
+      [p.primaryRole, ...top3]
+        .map((s) => '#' + norm(s).replace(/[^a-z0-9]+/g, ''))
+        .filter((h) => h.length > 2)
+    )
+  ).slice(0, 4);
+
+  const inmailSubject = isEn
+    ? `${p.primaryRole} role — quick question about your ${top3[0] || 'experience'}`
+    : `Oportunidad de ${p.primaryRole} — me llamó la atención tu experiencia en ${top3[0] || p.primaryRole}`;
+
+  const inmailMessage = isEn
+    ? `Hi ${p.name.split(' ')[0]},\n\nI came across your profile while searching for a ${p.primaryRole} with hands-on experience in ${top3.join(' and ') || p.primaryRole}.${firstAchievement ? ` Your work where you "${firstAchievement}" stood out immediately.` : ''}\n\nWould you be open to a brief 15-minute intro call this week?\n\nBest regards,\nTalent Acquisition Team`
+    : `Hola ${p.name.split(' ')[0]},\n\nEncontré tu perfil buscando un/a ${p.primaryRole} con experiencia comprobable en ${top3.join(' y ') || p.primaryRole}.${firstAchievement ? ` Me llamó especialmente la atención el impacto que lograste: "${firstAchievement}".` : ''}\n\n¿Tendrías 15 minutos esta semana para contarte sobre la vacante y el equipo?\n\nUn saludo,\nEquipo de Selección`;
+
+  return { hook, body, hashtags, inmailSubject, inmailMessage };
+}
+
+export function generateBannerLocally(params: {
+  role: string;
+  track: string;
+  skills: string[];
+}): { dataUrl: string; mimeType: string } {
+  const esc = (s: string) =>
+    String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  const title = esc(params.role || 'LinkedIn 2026').slice(0, 46);
+  const pills = (params.skills || []).slice(0, 4).map(esc).join('  ·  ') || 'Skills-First  ·  Impacto Verificable';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1f3a"/>
+      <stop offset="55%" stop-color="#0a4a8f"/>
+      <stop offset="100%" stop-color="#0f766e"/>
+    </linearGradient>
+    <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse">
+      <path d="M 36 0 L 0 0 0 36" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="300" fill="url(#bg)"/>
+  <rect width="1200" height="300" fill="url(#grid)"/>
+  <circle cx="1060" cy="48" r="150" fill="#38bdf8" fill-opacity="0.14"/>
+  <circle cx="960" cy="280" r="180" fill="#2dd4bf" fill-opacity="0.12"/>
+  <text x="84" y="138" fill="#ffffff" font-family="system-ui, -apple-system, sans-serif" font-size="40" font-weight="700">${title}</text>
+  <text x="84" y="186" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="21" font-weight="500">${pills}</text>
+</svg>`;
+  const base64 = Buffer.from(svg, 'utf8').toString('base64');
+  return {
+    dataUrl: `data:image/svg+xml;base64,${base64}`,
+    mimeType: 'image/svg+xml'
+  };
+}
+
