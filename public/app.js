@@ -31,17 +31,139 @@ function announce(msg) {
   requestAnimationFrame(() => { el.textContent = text; });
 }
 
-function showToast(message, kind = 'info') {
+function notifyScreenReader(message) {
+  if (typeof document.ariaNotify === 'function') {
+    document.ariaNotify(message);
+  } else {
+    announce(message);
+  }
+}
+
+function sanitizeHttpUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const candidate = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
+    ? trimmed
+    : (/^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(\/|$)/.test(trimmed) ? `https://${trimmed}` : '');
+  if (!candidate) return '';
+  try {
+    const parsed = new URL(candidate);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : '';
+  } catch {
+    return '';
+  }
+}
+
+function createSafeImage({ src, alt = '', width, height }) {
+  const img = document.createElement('img');
+  img.src = src;
+  img.alt = alt;
+  img.referrerPolicy = 'no-referrer';
+  if (width) img.width = width;
+  if (height) img.height = height;
+  return img;
+}
+
+async function fetchJson(url, options = {}, timeoutMs = 60_000) {
+  const init = { ...options };
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' && !init.signal) {
+    init.signal = AbortSignal.timeout(timeoutMs);
+  }
+  try {
+    const res = await fetch(url, init);
+    const data = await res.json().catch(() => ({}));
+    return { res, data };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'TimeoutError') {
+      throw new Error('La solicitud tardó demasiado en responder. Inténtalo de nuevo.', { cause: err });
+    }
+    throw err;
+  }
+}
+
+const supportsPopover = Object.hasOwn(HTMLElement.prototype, 'popover');
+const pendingToasts = [];
+let modalCloseBound = null;
+
+function mountToast(message, kind = 'info') {
   const region = $('toast-region');
   if (!region) return;
+  const triggerEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
   const item = document.createElement('div');
-  item.className = `toast-item ${kind === 'error' ? 'is-error' : kind === 'success' ? 'is-success' : ''}`;
-  item.textContent = message;
+  item.className = `toast-item ${kind === 'error' ? 'is-error' : kind === 'success' ? 'is-success' : ''}`.trim();
+
+  const textEl = document.createElement('span');
+  textEl.className = 'toast-msg';
+  textEl.textContent = message;
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'toast-close';
+  closeBtn.setAttribute('aria-label', 'Cerrar notificación');
+  closeBtn.textContent = '×';
+
+  item.append(textEl, closeBtn);
   region.append(item);
-  announce(message);
-  setTimeout(() => {
+
+  if (supportsPopover && !region.matches(':popover-open')) {
+    try { region.showPopover(); } catch { /* ignore if detached */ }
+  }
+
+  let timerId = null;
+  let paused = false;
+
+  const dismiss = (manual = false) => {
+    clearTimeout(timerId);
+    const wasFocused = item.contains(document.activeElement);
+    const nextToast = item.nextElementSibling || item.previousElementSibling;
     item.remove();
-  }, 4200);
+    if (!region.children.length && supportsPopover && region.matches(':popover-open')) {
+      try { region.hidePopover(); } catch { /* ignore */ }
+    }
+    if (manual && wasFocused) {
+      const nextClose = nextToast?.querySelector('.toast-close');
+      if (nextClose instanceof HTMLElement) nextClose.focus();
+      else if (triggerEl?.isConnected) triggerEl.focus();
+    }
+  };
+
+  const scheduleDismiss = () => {
+    clearTimeout(timerId);
+    if (paused) return;
+    timerId = setTimeout(() => {
+      if (!item.contains(document.activeElement)) dismiss(false);
+    }, 5000);
+  };
+
+  closeBtn.addEventListener('click', () => dismiss(true));
+  item.addEventListener('mouseenter', () => { paused = true; clearTimeout(timerId); });
+  item.addEventListener('mouseleave', () => { paused = false; scheduleDismiss(); });
+  item.addEventListener('focusin', () => { paused = true; clearTimeout(timerId); });
+  item.addEventListener('focusout', () => { paused = false; scheduleDismiss(); });
+
+  scheduleDismiss();
+}
+
+function showToast(message, kind = 'info') {
+  notifyScreenReader(message);
+  const openModal = document.querySelector('dialog:modal');
+  if (openModal) {
+    pendingToasts.push({ message, kind });
+    if (modalCloseBound !== openModal) {
+      modalCloseBound = openModal;
+      openModal.addEventListener('close', () => {
+        modalCloseBound = null;
+        while (pendingToasts.length) {
+          const next = pendingToasts.shift();
+          mountToast(next.message, next.kind);
+        }
+      }, { once: true });
+    }
+    return;
+  }
+  mountToast(message, kind);
 }
 
 /* Dialog closedby="any" fallback */
@@ -324,7 +446,14 @@ function renderProfile() {
 
   // Banner
   if (state.aiBannerDataUrl) {
-    $('banner-visual').innerHTML = `<img src="${escapeHtml(state.aiBannerDataUrl)}" alt="Banner profesional generado con IA" referrerPolicy="no-referrer">`;
+    $('banner-visual').replaceChildren(
+      createSafeImage({
+        src: state.aiBannerDataUrl,
+        alt: 'Banner profesional generado con IA',
+        width: 1200,
+        height: 300
+      })
+    );
   } else {
     $('banner-visual').innerHTML = renderSvgBanner(p);
   }
@@ -360,13 +489,15 @@ function renderProfile() {
   $('profile-slug').textContent = p.customSlug || '';
   $('profile-years').textContent = `+${p.yearsExperience || 1} años de trayectoria`;
 
-  if (p.portfolioUrl) {
+  const safePortfolioUrl = sanitizeHttpUrl(p.portfolioUrl);
+  if (safePortfolioUrl) {
     $('portfolio-wrap').hidden = false;
-    $('portfolio-link').href = p.portfolioUrl;
-    $('portfolio-link').textContent = p.portfolioUrl.replace(/^https?:\/\/(www\.)?/, '').slice(0, 32);
+    $('portfolio-link').href = safePortfolioUrl;
+    $('portfolio-link').textContent = safePortfolioUrl.replace(/^https?:\/\/(www\.)?/, '').slice(0, 32);
     $('hero-cta-third').textContent = 'Ver portafolio';
   } else {
     $('portfolio-wrap').hidden = true;
+    $('portfolio-link').removeAttribute('href');
     $('hero-cta-third').textContent = 'Servicios';
   }
 
@@ -585,7 +716,9 @@ function renderProfile() {
 
   // Mini Recruiter Preview in sidebar
   if (state.avatarDataUrl) {
-    $('rec-avatar').innerHTML = `<img src="${escapeHtml(state.avatarDataUrl)}" alt="" referrerPolicy="no-referrer">`;
+    $('rec-avatar').replaceChildren(
+      createSafeImage({ src: state.avatarDataUrl, alt: '', width: 44, height: 44 })
+    );
   } else {
     $('rec-avatar').textContent = initials;
   }
@@ -828,7 +961,9 @@ function renderRecruiterView() {
   const avatarEl = $('rec-card-avatar');
   avatarEl.classList.toggle('has-otw', state.openToWork);
   if (state.avatarDataUrl) {
-    avatarEl.innerHTML = `<img src="${escapeHtml(state.avatarDataUrl)}" alt="" referrerPolicy="no-referrer">`;
+    avatarEl.replaceChildren(
+      createSafeImage({ src: state.avatarDataUrl, alt: '', width: 58, height: 58 })
+    );
   } else {
     avatarEl.textContent = initials;
   }
@@ -1073,7 +1208,7 @@ async function submitAnalysis({ file, cvText, sampleId }) {
   const jobDescription = $('init-jd').value.trim();
 
   try {
-    let res;
+    let result;
     if (file) {
       const fd = new FormData();
       fd.append('cv', file);
@@ -1081,16 +1216,16 @@ async function submitAnalysis({ file, cvText, sampleId }) {
       fd.append('lang', state.lang);
       if (targetRole) fd.append('targetRole', targetRole);
       if (jobDescription) fd.append('jobDescription', jobDescription);
-      res = await fetch('/api/analyze-cv', { method: 'POST', body: fd });
+      result = await fetchJson('/api/analyze-cv', { method: 'POST', body: fd }, 90_000);
     } else {
-      res = await fetch('/api/analyze-cv', {
+      result = await fetchJson('/api/analyze-cv', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ cvText, sampleId, targetRole, jobDescription, tone: state.tone, lang: state.lang })
-      });
+      }, 90_000);
     }
 
-    const data = await res.json();
+    const { res, data } = result;
     if (!res.ok) throw new Error(data.message || 'No se pudo procesar el CV.');
     activateProfileWorkspace(data, jobDescription);
   } catch (err) {
@@ -1197,12 +1332,11 @@ $('scratch-form').addEventListener('submit', async (e) => {
   );
 
   try {
-    const res = await fetch('/api/create-profile', {
+    const { res, data } = await fetchJson('/api/create-profile', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
-    });
-    const data = await res.json();
+    }, 90_000);
     if (!res.ok) throw new Error(data.message || 'No se pudo crear el perfil con IA.');
     activateProfileWorkspace(data, payload.jobDescription);
   } catch (err) {
@@ -1269,12 +1403,37 @@ $('btn-new-cv').addEventListener('click', () => {
 $('btn-mode-optimized').addEventListener('click', () => { state.mode = 'optimized'; renderProfile(); });
 $('btn-mode-original').addEventListener('click', () => { state.mode = 'original'; renderProfile(); });
 
+const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+function getStoredColorScheme() {
+  try {
+    const val = localStorage.getItem('color-scheme');
+    return val === 'light' || val === 'dark' ? val : null;
+  } catch {
+    return null;
+  }
+}
+function applyColorScheme(stored) {
+  if (colorSchemeMeta) {
+    colorSchemeMeta.setAttribute('content', stored || 'light dark');
+  }
+}
 $('btn-theme-toggle').addEventListener('click', () => {
-  const root = document.documentElement;
-  const current = root.getAttribute('data-theme');
-  const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const next = current ? (current === 'dark' ? 'light' : 'dark') : (prefersDark ? 'light' : 'dark');
-  root.setAttribute('data-theme', next);
+  const systemScheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  const renderedScheme = getStoredColorScheme() || systemScheme;
+  const targetScheme = renderedScheme === 'dark' ? 'light' : 'dark';
+  const nextStored = targetScheme === systemScheme ? null : targetScheme;
+  try {
+    if (nextStored) localStorage.setItem('color-scheme', nextStored);
+    else localStorage.removeItem('color-scheme');
+  } catch {
+    // Still apply theme even when storage is restricted.
+  }
+  applyColorScheme(nextStored);
+});
+window.addEventListener('storage', (e) => {
+  if (e.key === 'color-scheme') {
+    applyColorScheme(e.newValue === 'light' || e.newValue === 'dark' ? e.newValue : null);
+  }
 });
 
 /* Recruiter Workspace Interactive Controls */
@@ -1418,7 +1577,7 @@ $('btn-rec-recalibrate').addEventListener('click', async () => {
   const orig = btn.textContent;
   btn.textContent = 'Recalibrando IA…';
   try {
-    const res = await fetch('/api/recruiter-audit', {
+    const { res, data } = await fetchJson('/api/recruiter-audit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1426,8 +1585,7 @@ $('btn-rec-recalibrate').addEventListener('click', async () => {
         targetRole: state.profile.primaryRole,
         jobDescription: state.jobDescription
       })
-    });
-    const data = await res.json();
+    }, 60_000);
     if (!res.ok) throw new Error(data.message || 'No se pudo recalibrar.');
     if (data.calibratedScreening) {
       state.calibratedScreening = data.calibratedScreening;
@@ -1451,7 +1609,7 @@ $('btn-rec-gen-inmail').addEventListener('click', async () => {
   const orig = btn.textContent;
   btn.textContent = 'Generando InMail…';
   try {
-    const res = await fetch('/api/generate-post', {
+    const { res, data } = await fetchJson('/api/generate-post', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1460,8 +1618,7 @@ $('btn-rec-gen-inmail').addEventListener('click', async () => {
         tone: state.tone,
         lang: state.lang
       })
-    });
-    const data = await res.json();
+    }, 60_000);
     if (!res.ok) throw new Error(data.message || 'No se pudo generar InMail.');
     state.recruiter.inmailSubject = data.inmailSubject || state.recruiter.inmailSubject;
     state.recruiter.inmailBody = data.inmailMessage || state.recruiter.inmailBody;
@@ -1489,7 +1646,7 @@ $('btn-ai-banner').addEventListener('click', async () => {
   const originalLabel = btn.textContent;
   btn.textContent = 'Generando banner IA…';
   try {
-    const res = await fetch('/api/generate-banner', {
+    const { res, data } = await fetchJson('/api/generate-banner', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1497,8 +1654,7 @@ $('btn-ai-banner').addEventListener('click', async () => {
         track: state.profile.detectedTrack,
         skills: state.profile.top5Skills
       })
-    });
-    const data = await res.json();
+    }, 75_000);
     if (!res.ok) throw new Error(data.message || 'No se pudo generar el banner.');
     state.aiBannerDataUrl = data.dataUrl;
     renderProfile();
@@ -1576,7 +1732,7 @@ $('reopt-form').addEventListener('submit', async (e) => {
   state.jobDescription = jobDescription;
 
   try {
-    const res = await fetch('/api/rewrite-section', {
+    const { res, data } = await fetchJson('/api/rewrite-section', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1587,8 +1743,7 @@ $('reopt-form').addEventListener('submit', async (e) => {
         tone: state.tone,
         lang: state.lang
       })
-    });
-    const data = await res.json();
+    }, 60_000);
     if (!res.ok) throw new Error(data.message || 'No se pudo reescribir.');
     state.profile.headlineVariants = data.headlineVariants;
     state.profile.optimizedAbout = data.optimizedAbout;
@@ -1600,14 +1755,13 @@ $('reopt-form').addEventListener('submit', async (e) => {
     state.customHeadline = null;
     state.customAbout = null;
 
-    const auditRes = await fetch('/api/recruiter-audit', {
+    const { res: auditRes, data: auditData } = await fetchJson('/api/recruiter-audit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ profile: state.profile, targetRole, jobDescription })
-    });
-    if (auditRes.ok) {
-      const auditData = await auditRes.json();
-      if (auditData.calibratedScreening) state.calibratedScreening = auditData.calibratedScreening;
+    }, 60_000);
+    if (auditRes.ok && auditData.calibratedScreening) {
+      state.calibratedScreening = auditData.calibratedScreening;
     }
 
     renderProfile();
@@ -1662,7 +1816,7 @@ $('ai-exp-form').addEventListener('submit', async (e) => {
 
   const idx = Number($('ai-exp-index').value);
   try {
-    const res = await fetch('/api/enhance-experience', {
+    const { res, data } = await fetchJson('/api/enhance-experience', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1675,8 +1829,7 @@ $('ai-exp-form').addEventListener('submit', async (e) => {
         tone: state.tone,
         lang: state.lang
       })
-    });
-    const data = await res.json();
+    }, 60_000);
     if (!res.ok) throw new Error(data.message || 'No se pudo optimizar la experiencia.');
 
     if (idx >= 0 && idx < state.profile.experience.length) {
@@ -1714,7 +1867,7 @@ $('btn-run-post-ai').addEventListener('click', async () => {
   const orig = btn.textContent;
   btn.textContent = 'Redactando con IA…';
   try {
-    const res = await fetch('/api/generate-post', {
+    const { res, data } = await fetchJson('/api/generate-post', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1723,8 +1876,7 @@ $('btn-run-post-ai').addEventListener('click', async () => {
         tone: state.tone,
         lang: state.lang
       })
-    });
-    const data = await res.json();
+    }, 60_000);
     if (!res.ok) throw new Error(data.message || 'No se pudo generar la publicación.');
     const fullPost = `${data.hook}\n\n${data.body}\n\n${(data.hashtags || []).join(' ')}`;
     $('ai-post-text').textContent = fullPost;
