@@ -1,0 +1,232 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== GLOBAL PRIMITIVES ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalMap(data, field) {
+      return !(field in data) || data[field] is map;
+    }
+
+    // ==================== ENTITY VALIDATION BLUEPRINTS ====================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && isValidOptionalString(data, 'photoURL', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedProfile(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'primaryRole', 'sourceName', 'tone', 'lang',
+          'mode', 'headlineKey', 'openToWork', 'pipelineStage', 'totalScore',
+          'profileData', 'recruiterNotes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'primaryRole', 'sourceName', 'tone', 'lang',
+          'mode', 'headlineKey', 'customHeadline', 'customAbout', 'openToWork',
+          'pipelineStage', 'totalScore', 'jobDescription', 'profileData',
+          'calibratedScreening', 'recruiterNotes', 'references', 'documentsSummary',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.primaryRole is string && data.primaryRole.size() <= 120
+        && data.sourceName is string && data.sourceName.size() <= 180
+        && data.tone in ['modern', 'executive', 'technical']
+        && data.lang in ['es', 'en']
+        && data.mode in ['optimized', 'original']
+        && data.headlineKey in ['seoImpact', 'specialist', 'executive']
+        && isValidOptionalString(data, 'customHeadline', 240)
+        && isValidOptionalString(data, 'customAbout', 2800)
+        && data.openToWork is bool
+        && data.pipelineStage is string && data.pipelineStage.size() <= 60
+        && data.totalScore is number && data.totalScore >= 0 && data.totalScore <= 100
+        && isValidOptionalString(data, 'jobDescription', 4000)
+        && data.profileData is map
+        && isValidOptionalMap(data, 'calibratedScreening')
+        && data.recruiterNotes is list && data.recruiterNotes.size() <= 30
+        && (data.recruiterNotes.size() == 0 || data.recruiterNotes[0] is map)
+        && isValidOptionalMap(data, 'references')
+        && isValidOptionalMap(data, 'documentsSummary')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDocumentAnalysis(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'fileNames', 'lang', 'overallSummary',
+          'analysisData', 'qaHistory', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'fileNames', 'lang', 'overallSummary',
+          'analysisData', 'references', 'qaHistory', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.fileNames is list && data.fileNames.size() >= 1 && data.fileNames.size() <= 12
+        && data.fileNames[0] is string && data.fileNames[0].size() <= 180
+        && data.lang in ['es', 'en']
+        && data.overallSummary is string && data.overallSummary.size() <= 3000
+        && data.analysisData is map
+        && isValidOptionalMap(data, 'references')
+        && data.qaHistory is list && data.qaHistory.size() <= 30
+        && (data.qaHistory.size() == 0 || data.qaHistory[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ==================== COLLECTION: /users/{userId} (PII Isolated) ====================
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+    }
+
+    // ==================== COLLECTION: /savedProfiles/{profileId} ====================
+    match /savedProfiles/{profileId} {
+      allow get: if isVerifiedUser()
+        && isValidId(profileId)
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidSavedProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidSavedProfile(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().sourceName == existing().sourceName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Full workspace save (profile edits, recruiter state, references)
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'primaryRole', 'tone', 'lang', 'mode', 'headlineKey',
+            'customHeadline', 'customAbout', 'openToWork', 'pipelineStage',
+            'totalScore', 'jobDescription', 'profileData', 'calibratedScreening',
+            'recruiterNotes', 'references', 'documentsSummary', 'updatedAt'
+          ])
+          ||
+          // Action 2: Granular LinkedIn Recruiter pipeline stage & notes update
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'pipelineStage', 'recruiterNotes', 'updatedAt'
+          ])
+          ||
+          // Action 3: Granular grounded Google Search references or document summary update
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'references', 'documentsSummary', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(profileId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // ==================== COLLECTION: /documentAnalyses/{analysisId} ====================
+    match /documentAnalyses/{analysisId} {
+      allow get: if isVerifiedUser()
+        && isValidId(analysisId)
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(analysisId)
+        && isValidDocumentAnalysis(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(analysisId)
+        && isValidDocumentAnalysis(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Append grounded Q&A history or updated Google Search references
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'qaHistory', 'references', 'updatedAt'
+          ])
+          ||
+          // Action 2: Full document analysis save after attaching additional files
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'fileNames', 'lang', 'overallSummary', 'analysisData',
+            'qaHistory', 'references', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(analysisId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

@@ -125,6 +125,64 @@ export interface LinkedInProfileSimulation {
   audit: LinkedInAudit;
 }
 
+export interface DocumentItemSummary {
+  filename: string;
+  documentType: string;
+  summary: string;
+  keyFindings: string[];
+  extractedMetrics: string[];
+  topics: string[];
+}
+
+export interface StructuredDataItem {
+  category: string;
+  label: string;
+  value: string;
+  sourceFile: string;
+}
+
+export interface DocumentsAnalysisResult {
+  overallSummary: string;
+  keyPoints: string[];
+  documents: DocumentItemSummary[];
+  structuredData: StructuredDataItem[];
+  suggestedQuestions: string[];
+}
+
+export interface DocumentCitation {
+  filename: string;
+  location: string;
+  excerpt: string;
+}
+
+export interface DocumentQaAnswer {
+  answer: string;
+  citations: DocumentCitation[];
+  notFoundInDocuments: boolean;
+  followUpSuggestions: string[];
+}
+
+export interface GroundedSource {
+  title: string;
+  uri: string;
+  domain: string;
+}
+
+export interface OptimizationReferencesResult {
+  model: string;
+  generatedAt: string;
+  focusRole: string;
+  summaryText: string;
+  sections: {
+    keywords: string[];
+    headhunter: string[];
+    linkedin: string[];
+    cv: string[];
+  };
+  searchQueries: string[];
+  sources: GroundedSource[];
+}
+
 export const LINKEDIN_PROFILE_JSON_SCHEMA = {
   type: 'object',
   additionalProperties: false,

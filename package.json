@@ -18,9 +18,11 @@
     "unpdf": "^3.0.0"
   },
   "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@types/express": "^5.0.1",
     "@types/multer": "^1.4.12",
     "@types/node": "^22.13.10",
+    "eslint": "^10.16.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2"
   }
